@@ -63,6 +63,35 @@ function getMedia(m) {
 const ACTIVE_STAGES = [STAGES.ASK_PACKAGE, STAGES.AWAITING_SCREENSHOT, STAGES.IN_REVIEW];
 
 /*
+ * Stages that go stale on their own. Someone sends the code, picks a package, then never
+ * pays and disappears -- without this they stay "mid-booking" FOREVER, so every later
+ * message they send about anything at all gets a bot reply and is marked read. That is
+ * exactly the complaint about the bot talking to the wrong people: the silence rule was
+ * working for new chats, but abandoned bookings piled up and kept the bot talking.
+ *
+ * IN_REVIEW is deliberately NOT in here. That customer has already paid and is waiting on
+ * the owner, so the delay is on our side -- dropping them would be punishing them for it.
+ */
+const EXPIRING_STAGES = [STAGES.ASK_PACKAGE, STAGES.AWAITING_SCREENSHOT];
+const BOOKING_TTL_MS = Number(process.env.BOOKING_TTL_HOURS ?? 24) * 60 * 60 * 1000;
+
+/** True when an unfinished booking has been sitting untouched longer than the timeout. */
+function bookingExpired(customer) {
+  if (!EXPIRING_STAGES.includes(customer.stage)) return false;
+  const since = Date.parse(customer.stageAt || customer.updatedAt || customer.createdAt || '');
+  return Number.isFinite(since) && Date.now() - since > BOOKING_TTL_MS;
+}
+
+/** Ends a stale booking so the customer falls back under the normal silence rule. */
+function endStaleBooking(customer) {
+  log.info(`Booking for ${customer.phone || customer.jid} expired after ${BOOKING_TTL_MS / 3600000}h (stage ${customer.stage}) - reset, bot goes quiet again.`);
+  customer.stage = STAGES.NEW;
+  customer.coachingId = null;
+  customer.menuId = null;
+  customers.save(customer);
+}
+
+/*
  * True when every coaching sits behind a menu, so there is nothing a customer could name.
  * Then the trigger code is the only way in and the bot stays silent until it sees one.
  * With coachings that have keywords, the bot is the front door of the business and greets
@@ -232,6 +261,8 @@ async function handleMessage(msg) {
    * the bot goes quiet again — the client's own spec ends the flow there. A customer who
    * needs their link again just sends the code once more.
    */
+  if (bookingExpired(customer)) endStaleBooking(customer);
+
   if (TRIGGER_ONLY && !trigger && !ACTIVE_STAGES.includes(customer.stage)) {
     log.info(`No reply to ${customer.phone || customer.jid} (stage ${customer.stage}, no trigger) — left unread for the owner.`);
     return false;

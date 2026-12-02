@@ -79,7 +79,17 @@ function getOrCreate(msg) {
   return save(c);
 }
 
+/*
+ * stageAt = when the customer last MOVED to a different stage.
+ * updatedAt cannot be used for this: it is refreshed on every incoming message
+ * (getOrCreate saves the record before the stage is even looked at), so a customer
+ * who keeps writing would never look idle. stageAt only moves on a real transition,
+ * which is what the abandoned-booking timeout in conversation.js measures against.
+ */
 function save(c) {
+  const prev = db.get('customers', c.jid);
+  if (!prev || prev.stage !== c.stage) c.stageAt = now();
+  else c.stageAt = c.stageAt || prev.stageAt || c.createdAt || now();
   c.updatedAt = now();
   return db.put('customers', c);
 }
