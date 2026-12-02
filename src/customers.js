@@ -80,16 +80,24 @@ function getOrCreate(msg) {
 }
 
 /*
- * stageAt = when the customer last MOVED to a different stage.
- * updatedAt cannot be used for this: it is refreshed on every incoming message
- * (getOrCreate saves the record before the stage is even looked at), so a customer
- * who keeps writing would never look idle. stageAt only moves on a real transition,
- * which is what the abandoned-booking timeout in conversation.js measures against.
+ * stageAt = when the customer last MOVED to a different stage, and stageAtFor = the stage
+ * that timestamp belongs to. The timeout in conversation.js measures against stageAt.
+ *
+ * updatedAt cannot be used for this: it is refreshed on every incoming message (getOrCreate
+ * saves the record before the stage is even looked at), so a customer who keeps writing
+ * would never look idle.
+ *
+ * The previous stage has to be carried on the record itself. Reading it back with
+ * db.get() does NOT work: the store hands out the same cached object we are about to
+ * save, so the "old" stage is already the new one and a change can never be detected.
  */
 function save(c) {
-  const prev = db.get('customers', c.jid);
-  if (!prev || prev.stage !== c.stage) c.stageAt = now();
-  else c.stageAt = c.stageAt || prev.stageAt || c.createdAt || now();
+  if (c.stageAtFor !== c.stage) {
+    // A record written before stageAt existed keeps whatever timestamps it already has,
+    // so an old abandoned booking does not look freshly active the first time we see it.
+    c.stageAt = c.stageAtFor === undefined ? (c.stageAt || c.updatedAt || c.createdAt || now()) : now();
+    c.stageAtFor = c.stage;
+  }
   c.updatedAt = now();
   return db.put('customers', c);
 }
