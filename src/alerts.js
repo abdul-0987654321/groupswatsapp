@@ -9,7 +9,7 @@
 
 const log = require('./log');
 const settings = require('./settings');
-const { getCoaching, CURRENCY } = require('./config');
+const { getCoaching, getUniversityForCoaching, CURRENCY } = require('./config');
 const { formatMoney } = require('./money');
 
 let bot = null;
@@ -35,10 +35,12 @@ function dashboardUrl(path) {
 
 function describe(payment, customer, de) {
   const c = getCoaching(payment.coachingId);
+  const uni = getUniversityForCoaching(payment.coachingId);
   const who = [payment.name || customer?.pushName, customer?.phone || payment.phone].filter(Boolean).join(' – ');
   const amount = payment.amount == null ? '?' : formatMoney(payment.amount, payment.expectedCurrency || CURRENCY);
   return (
     `${de ? 'Kunde' : 'Customer'}: ${who || '?'}\n` +
+    (uni ? `${de ? 'Universität' : 'University'}: ${uni.name}\n` : '') +
     `Coaching: ${c?.name || payment.coachingId} (${formatMoney(payment.expectedAmount, payment.expectedCurrency || CURRENCY)})\n` +
     `${de ? 'Betrag laut Beleg' : 'Amount on receipt'}: ${amount}\n` +
     `${de ? 'Zahlung' : 'Payment'}: ${payment.id}`

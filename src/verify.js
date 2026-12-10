@@ -268,15 +268,25 @@ function verify(extracted, ctx) {
     add('aiRecipient', 'KI-Prüfung Empfänger', false, `KI: Empfänger passt nicht zum erwarteten Konto${e.aiNotes ? ' – ' + e.aiNotes : ''}`);
   }
 
-  // 3. Amount = price of the selected coaching (in the configured currency)
-  const price = ctx.coaching?.price;
+  // 3. Amount = expected remaining price of the selected coaching (in the configured currency)
+  const price = ctx.expectedAmount != null ? ctx.expectedAmount : ctx.coaching?.price;
   const amount = typeof e.amount === 'number' ? e.amount : null;
   const currencyOk = !e.currency || normalizeCurrency(e.currency) === CURRENCY;
   let amountDetail = '';
+  let isPartialAmount = false;
   if (amount == null) amountDetail = 'Betrag nicht erkennbar';
   else if (!currencyOk) amountDetail = `Falsche Währung (${e.currency})`;
-  else if (Math.abs(amount - price) > 0.009) amountDetail = `Falscher Betrag: ${fmtEuro(amount)} statt ${fmtEuro(price)}`;
-  add('amount', `Betrag = ${fmtEuro(price)}`, !amountDetail, amountDetail);
+  else if (ctx.allowPartial && amount > 0 && amount < price - 0.009) {
+    isPartialAmount = true;
+  } else if (Math.abs(amount - price) > 0.009) {
+    amountDetail = `Falscher Betrag: ${fmtEuro(amount)} statt ${fmtEuro(price)}`;
+  }
+  add(
+    'amount',
+    `Betrag = ${fmtEuro(price)}`,
+    !amountDetail,
+    isPartialAmount ? `Teilzahlung: ${fmtEuro(amount)} von ${fmtEuro(price)}` : amountDetail
+  );
 
   // 4. Date within the last 7 days
   const resolved = resolveDate(e.date, ctx.receivedAt);
@@ -354,8 +364,10 @@ function verify(extracted, ctx) {
   );
 
   const failed = checks.filter((c) => !c.ok);
+  const status = failed.length ? 'NEEDS_REVIEW' : isPartialAmount ? 'PARTIAL' : 'VERIFIED';
   return {
-    status: failed.length ? 'NEEDS_REVIEW' : 'VERIFIED',
+    status,
+    isPartial: status === 'PARTIAL',
     reasons: failed.map((c) => c.detail),
     checks,
     paymentDate: resolved?.date || null,

@@ -14,7 +14,7 @@ fs.writeFileSync(file, JSON.stringify({
 }));
 process.env.PAYMENT_FILE = file;
 process.env.PAYMENT_MODE = 'test';
-for (const k of Object.keys(require.cache)) if (k.includes('/src/')) delete require.cache[k];
+for (const k of Object.keys(require.cache)) if (/[\\/]src[\\/]/.test(k)) delete require.cache[k];
 
 const { createHarness } = require('./helpers/harness');
 
@@ -48,7 +48,7 @@ test('test mode: Pakistani receipt checks (number formats, Rs, masked, wrong acc
 });
 
 test('right name but a different (masked) account number → review, not auto-confirmed (real receipt from testing)', () => {
-  for (const k of Object.keys(require.cache)) if (k.includes('/src/')) delete require.cache[k];
+  for (const k of Object.keys(require.cache)) if (/[\\/]src[\\/]/.test(k)) delete require.cache[k];
   const { verify, accountMatches } = require('../src/verify');
   const { getCoaching } = require('../src/config');
   const receipt = { isPaymentReceipt: true, recipientName: 'ALI RAZA', recipientIban: '00*******************7015', amount: 1, currency: 'PKR', date: '07 October 2026', time: '12:53', senderName: 'Saima Arshad', reference: 'TID #57001381621', bankApp: 'easypaisa' };
@@ -62,7 +62,7 @@ test('right name but a different (masked) account number → review, not auto-co
 });
 
 test('time check in Pakistan time: receipt older than the bot request → review; normal flow and future times', () => {
-  for (const k of Object.keys(require.cache)) if (k.includes('/src/')) delete require.cache[k];
+  for (const k of Object.keys(require.cache)) if (/[\\/]src[\\/]/.test(k)) delete require.cache[k];
   const { verify, parseTime } = require('../src/verify');
   const { getCoaching, TIMEZONE } = require('../src/config');
   assert.strictEqual(TIMEZONE, 'Asia/Karachi');
@@ -93,7 +93,7 @@ test('extra accepted accounts: payment to the second account (by number or name)
   cfg.test.extraAccounts = [{ recipient: 'Sara Khan', accountType: 'account', account: '03451112223', bankName: 'JazzCash' }];
   fs.writeFileSync(file2, JSON.stringify(cfg));
   process.env.PAYMENT_FILE = file2;
-  for (const k of Object.keys(require.cache)) if (k.includes('/src/')) delete require.cache[k];
+  for (const k of Object.keys(require.cache)) if (/[\\/]src[\\/]/.test(k)) delete require.cache[k];
   const { verify, accountMatches } = require('../src/verify');
   const { getCoaching } = require('../src/config');
   assert.strictEqual(accountMatches('0345 1112223'), true);

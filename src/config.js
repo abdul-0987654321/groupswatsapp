@@ -1,18 +1,20 @@
 'use strict';
 /**
- * Coachings come from config/coachings.json (names, keywords, prices, group links).
- * Bank details come from config/payment.json and are never produced by AI.
- *
- * payment.json has two profiles: "live" (the client's account, EUR) and "test"
- * (a test account with tiny prices). "mode" — or env PAYMENT_MODE — picks one.
+ * Central configuration loader:
+ * - Catalog (universities, courses/packages, triggers, pricing, group links) comes from
+ *   config/catalog.json (or legacy COACHINGS_FILE + MENUS_FILE when set for tests).
+ * - Bank details & payment mode come from config/payment.json and are never produced by AI.
+ * - Live prices can also be overridden in the database (`settings.pricingOverrides`) from
+ *   the dashboard without code changes.
  */
 
 const fs = require('fs');
 const path = require('path');
 
-const COACHINGS_FILE = process.env.COACHINGS_FILE || path.join(__dirname, '..', 'config', 'coachings.json'); // env override for tests
-const MENUS_FILE = process.env.MENUS_FILE || path.join(__dirname, '..', 'config', 'menus.json'); // env override for tests
-const PAYMENT_FILE = process.env.PAYMENT_FILE || path.join(__dirname, '..', 'config', 'payment.json'); // env override for tests
+const CATALOG_FILE = process.env.CATALOG_FILE || path.join(__dirname, '..', 'config', 'catalog.json');
+const COACHINGS_FILE = process.env.COACHINGS_FILE || '';
+const MENUS_FILE = process.env.MENUS_FILE || '';
+const PAYMENT_FILE = process.env.PAYMENT_FILE || path.join(__dirname, '..', 'config', 'payment.json');
 
 function loadPayment() {
   const raw = JSON.parse(fs.readFileSync(PAYMENT_FILE, 'utf8'));
@@ -50,68 +52,330 @@ const ACCOUNTS = payment.accounts; // all accepted recipient accounts
 const CURRENCY = payment.currency;
 const TIMEZONE = payment.timezone;
 
-function loadCoachings() {
-  const raw = JSON.parse(fs.readFileSync(COACHINGS_FILE, 'utf8'));
-  const list = Object.entries(raw).map(([id, c]) => {
-    if (!c.name || typeof c.price !== 'number') throw new Error(`config/coachings.json: "${id}" needs a name and a numeric price`);
-    return {
-      id,
-      name: String(c.name),
-      keywords: (c.keywords || []).map((k) => String(k).toLowerCase()),
-      price: payment.prices && typeof payment.prices[id] === 'number' ? payment.prices[id] : c.price,
-      groupLink: String(c.groupLink || ''),
-    };
-  });
-  if (!list.length) throw new Error('config/coachings.json has no coachings');
-  return list;
+function readPriceOverride(id) {
+  if (MODE !== 'live') return null;
+  try {
+    const db = require('./storage/db');
+    const row = db.get('settings', 'pricingOverrides');
+    if (!row) return null;
+    const overrides = JSON.parse(row.value);
+    const val = overrides && overrides[id];
+    return typeof val === 'number' && Number.isFinite(val) && val > 0 ? val : null;
+  } catch {
+    return null;
+  }
 }
 
-const coachings = loadCoachings();
+function makeCoaching({
+  id,
+  name,
+  keywords = [],
+  basePrice,
+  testPrice,
+  groupLink = '',
+  universityId = 'DEFAULT',
+  universityName = '',
+  templateKey = null,
+  isTrial = false,
+  creditsTrial = false,
+  grantsGroupAccess = true,
+  referencePrefix = '',
+}) {
+  if (!name || typeof basePrice !== 'number' || !Number.isFinite(basePrice) || basePrice <= 0) {
+    throw new Error(`Config: coaching "${id}" needs a name and a positive numeric price`);
+  }
+  const resolvedTestPrice =
+    payment.prices && typeof payment.prices[id] === 'number'
+      ? payment.prices[id]
+      : typeof testPrice === 'number' && Number.isFinite(testPrice) && testPrice > 0
+        ? testPrice
+        : Math.max(1, Math.min(basePrice, 1));
 
-/**
- * Package menus (config/menus.json). A menu is a trigger code (e.g. "812") that opens a
- * numbered list of packages, each of which is an ordinary coaching from coachings.json.
- * The customer-facing texts live in the config file so wording changes need no code change.
- * Coachings that belong to a menu are reachable ONLY through it — never by keyword or AI —
- * so the bot still never lists everything it offers.
- */
-function loadMenus() {
-  if (!fs.existsSync(MENUS_FILE)) return [];
-  const raw = JSON.parse(fs.readFileSync(MENUS_FILE, 'utf8'));
-  return Object.entries(raw).map(([id, m]) => {
+  const obj = {
+    id,
+    name: String(name),
+    keywords: (keywords || []).map((k) => String(k).toLowerCase()),
+    _basePrice: basePrice,
+    _testPrice: resolvedTestPrice,
+    groupLink: String(groupLink || ''),
+    universityId: String(universityId),
+    universityName: String(universityName || universityId),
+    templateKey: templateKey ? String(templateKey) : null,
+    isTrial: Boolean(isTrial),
+    creditsTrial: Boolean(creditsTrial),
+    grantsGroupAccess: Boolean(grantsGroupAccess),
+    referencePrefix: String(referencePrefix || ''),
+  };
+  Object.defineProperty(obj, 'price', {
+    enumerable: true,
+    get() {
+      if (MODE !== 'live') return obj._testPrice;
+      const override = readPriceOverride(obj.id);
+      return override != null ? override : obj._basePrice;
+    },
+    set(val) {
+      if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
+        obj._basePrice = val;
+      }
+    },
+  });
+  return obj;
+}
+
+const lang2 = (v, fallback) =>
+  v ? Object.freeze({ de: String(v.de ?? fallback), en: String(v.en ?? v.de ?? fallback) }) : null;
+
+function mergeTexts(base = {}, over = {}) {
+  return Object.freeze({
+    de: Object.freeze({ ...(base.de || {}), ...(over.de || {}) }),
+    en: Object.freeze({ ...(base.en || base.de || {}), ...(over.en || over.de || {}) }),
+  });
+}
+
+function loadFromCatalog(filePath) {
+  const raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  const templates = raw.packageTemplates || {};
+  const defaultMenuTexts = raw.defaultMenuTexts || {};
+  const rawUnis = Array.isArray(raw.universities)
+    ? raw.universities
+    : Object.entries(raw.universities || {}).map(([id, u]) => ({ id, ...u }));
+
+  if (!rawUnis.length) throw new Error(`${filePath}: no universities configured`);
+
+  const coachings = [];
+  const menus = [];
+  const universities = [];
+  const seenUniIds = new Set();
+  const seenCoachingIds = new Set();
+
+  for (const u of rawUnis) {
+    const uniId = String(u.id || '').trim();
+    if (!uniId) throw new Error(`${filePath}: university entry missing "id"`);
+    if (seenUniIds.has(uniId)) throw new Error(`${filePath}: duplicate university id "${uniId}"`);
+    seenUniIds.add(uniId);
+
+    const uniName = String(u.name || uniId);
+    const shortName = String(u.shortName || uniName);
+    const referencePrefix = String(u.referencePrefix || shortName);
+    const pkgList = Array.isArray(u.packages) && u.packages.length ? u.packages : Object.keys(templates);
+    if (!pkgList.length) throw new Error(`${filePath}: university "${uniId}" has no packages`);
+
+    const uniCoachings = [];
+    const options = [];
+    const idPrefix = String(u.packageIdPrefix || uniId);
+
+    pkgList.forEach((pkgEntry, idx) => {
+      const isRef = typeof pkgEntry === 'string';
+      const pkgKey = isRef ? pkgEntry : String(pkgEntry.key || pkgEntry.id || `PKG_${idx + 1}`);
+      const tpl = isRef ? templates[pkgKey] : { ...(templates[pkgEntry.template] || {}), ...pkgEntry };
+      if (!tpl) throw new Error(`${filePath}: university "${uniId}" references unknown package template "${pkgKey}"`);
+
+      const coachingId = String(
+        (!isRef && pkgEntry.id) ||
+          u.packageIds?.[pkgKey] ||
+          `${idPrefix}_${pkgKey}`
+      );
+      if (seenCoachingIds.has(coachingId)) {
+        throw new Error(`${filePath}: duplicate package id "${coachingId}"`);
+      }
+      seenCoachingIds.add(coachingId);
+
+      const grantsGroupAccess = tpl.grantsGroupAccess !== false;
+      const pkgPrice =
+        typeof u.prices?.[pkgKey] === 'number'
+          ? u.prices[pkgKey]
+          : typeof u.prices?.[coachingId] === 'number'
+            ? u.prices[coachingId]
+            : tpl.defaultPrice;
+      const pkgTestPrice =
+        typeof u.testPrices?.[pkgKey] === 'number'
+          ? u.testPrices[pkgKey]
+          : typeof tpl.trialTestPrice === 'number'
+            ? tpl.trialTestPrice
+            : idx + 1;
+      const pkgGroupLink = grantsGroupAccess
+        ? String(u.groupLinks?.[pkgKey] ?? u.groupLinks?.[coachingId] ?? tpl.groupLink ?? u.groupLink ?? '')
+        : '';
+      const pkgName = String(u.packageNames?.[pkgKey] || u.packageNames?.[coachingId] || (tpl.name ? `${shortName} ${tpl.name}` : coachingId));
+
+      const coaching = makeCoaching({
+        id: coachingId,
+        name: pkgName,
+        keywords: [], // menu packages are reached only via their university trigger/keywords
+        basePrice: pkgPrice,
+        testPrice: pkgTestPrice,
+        groupLink: pkgGroupLink,
+        universityId: uniId,
+        universityName: uniName,
+        templateKey: pkgKey,
+        isTrial: Boolean(tpl.isTrial),
+        creditsTrial: Boolean(tpl.creditsTrial),
+        grantsGroupAccess,
+        referencePrefix,
+      });
+      coachings.push(coaching);
+      uniCoachings.push(coaching);
+
+      const optTexts = mergeTexts(tpl.texts || {}, u.packageTexts?.[pkgKey] || {});
+      options.push(
+        Object.freeze({
+          id: coachingId,
+          templateKey: pkgKey,
+          number: idx + 1,
+          coaching,
+          label: lang2(tpl.label, coaching.name) || Object.freeze({ de: coaching.name, en: coaching.name }),
+          note: lang2(tpl.note, ''),
+          texts: optTexts,
+          keywords: (tpl.keywords || []).map((k) => String(k).toLowerCase()),
+        })
+      );
+    });
+
+    const texts = mergeTexts(defaultMenuTexts, u.texts || {});
+    if (!texts.de?.intro) throw new Error(`${filePath}: university "${uniId}" needs texts.de.intro`);
+
+    const menu = Object.freeze({
+      id: uniId,
+      universityId: uniId,
+      name: uniName,
+      shortName,
+      referencePrefix,
+      triggers: (u.triggers || []).map((t) => String(t).toLowerCase()),
+      keywords: (u.keywords || []).map((k) => String(k).toLowerCase()),
+      texts,
+      options: Object.freeze(options),
+    });
+    menus.push(menu);
+
+    universities.push(
+      Object.freeze({
+        id: uniId,
+        name: uniName,
+        shortName,
+        referencePrefix,
+        triggers: menu.triggers,
+        keywords: menu.keywords,
+        groupLink: String(u.groupLink || ''),
+        menu,
+        packages: Object.freeze(uniCoachings),
+      })
+    );
+  }
+
+  return { coachings, menus, universities, source: 'catalog' };
+}
+
+function loadFromLegacy() {
+  const cFile = COACHINGS_FILE || path.join(__dirname, '..', 'config', 'coachings.json');
+  const mFile = MENUS_FILE || path.join(__dirname, '..', 'config', 'menus.json');
+  const rawCoachings = JSON.parse(fs.readFileSync(cFile, 'utf8'));
+  const rawMenus = fs.existsSync(mFile) ? JSON.parse(fs.readFileSync(mFile, 'utf8')) : {};
+
+  // Map coachingId -> menuId so each coaching knows its university
+  const menuForId = new Map();
+  for (const [mId, m] of Object.entries(rawMenus)) {
+    for (const o of m.options || []) menuForId.set(o.id, mId);
+  }
+
+  const coachings = Object.entries(rawCoachings).map(([id, c], idx) => {
+    const uniId = c.universityId || menuForId.get(id) || 'DEFAULT';
+    const isTrial = typeof c.isTrial === 'boolean' ? c.isTrial : /probe|trial/i.test(id);
+    const creditsTrial = typeof c.creditsTrial === 'boolean' ? c.creditsTrial : /komplett|complete/i.test(id);
+    const grantsGroupAccess = typeof c.grantsGroupAccess === 'boolean' ? c.grantsGroupAccess : !isTrial;
+    return makeCoaching({
+      id,
+      name: c.name,
+      keywords: c.keywords || [],
+      basePrice: c.price,
+      testPrice: idx + 1,
+      groupLink: c.groupLink || '',
+      universityId: uniId,
+      universityName: c.universityName || (uniId === 'DEFAULT' ? 'Einzelcoachings' : uniId),
+      templateKey: id,
+      isTrial,
+      creditsTrial,
+      grantsGroupAccess,
+      referencePrefix: c.referencePrefix || '',
+    });
+  });
+  if (!coachings.length) throw new Error('coachings config has no entries');
+
+  const menus = Object.entries(rawMenus).map(([id, m]) => {
     const options = (m.options || []).map((o, i) => {
       const coaching = coachings.find((c) => c.id === o.id);
-      if (!coaching) throw new Error(`config/menus.json: "${id}" refers to unknown coaching "${o.id}"`);
-      const lang2 = (v, fallback) => (v ? Object.freeze({ de: String(v.de ?? fallback), en: String(v.en ?? v.de ?? fallback) }) : null);
+      if (!coaching) throw new Error(`menus config: "${id}" refers to unknown coaching "${o.id}"`);
       return Object.freeze({
         id: o.id,
-        number: i + 1, // the number the customer answers with
+        templateKey: o.id,
+        number: i + 1,
         coaching,
         label: lang2(o.label, coaching.name) || Object.freeze({ de: coaching.name, en: coaching.name }),
-        // optional second line under the menu entry, e.g. "alles mit drin"
         note: lang2(o.note, ''),
-        // optional per-package wording that overrides the menu's own, e.g. a package that
-        // gets a Zoom link by DM instead of the group link
-        texts: Object.freeze({
-          de: Object.freeze({ ...(o.texts?.de || {}) }),
-          en: Object.freeze({ ...(o.texts?.en || o.texts?.de || {}) }),
-        }),
+        texts: mergeTexts({}, o.texts || {}),
         keywords: (o.keywords || []).map((k) => String(k).toLowerCase()),
       });
     });
-    if (!options.length) throw new Error(`config/menus.json: "${id}" has no options`);
-    if (!m.texts?.de?.intro) throw new Error(`config/menus.json: "${id}" needs texts.de.intro`);
+    if (!options.length) throw new Error(`menus config: "${id}" has no options`);
+    if (!m.texts?.de?.intro) throw new Error(`menus config: "${id}" needs texts.de.intro`);
     return Object.freeze({
       id,
+      universityId: id,
+      name: m.name || id,
+      shortName: m.shortName || m.name || id,
+      referencePrefix: m.referencePrefix || id,
       triggers: (m.triggers || []).map((t) => String(t).toLowerCase()),
       keywords: (m.keywords || []).map((k) => String(k).toLowerCase()),
-      texts: Object.freeze({ de: Object.freeze({ ...m.texts.de }), en: Object.freeze({ ...(m.texts.en || m.texts.de) }) }),
+      texts: mergeTexts({}, m.texts),
       options: Object.freeze(options),
     });
   });
+
+  const uniMap = new Map();
+  for (const m of menus) {
+    const pkgs = m.options.map((o) => o.coaching);
+    uniMap.set(
+      m.id,
+      Object.freeze({
+        id: m.id,
+        name: m.name,
+        shortName: m.shortName,
+        referencePrefix: m.referencePrefix,
+        triggers: m.triggers,
+        keywords: m.keywords,
+        groupLink: pkgs.find((p) => p.groupLink)?.groupLink || '',
+        menu: m,
+        packages: Object.freeze(pkgs),
+      })
+    );
+  }
+  const standalone = coachings.filter((c) => !menuForId.has(c.id));
+  if (standalone.length) {
+    uniMap.set(
+      'DEFAULT',
+      Object.freeze({
+        id: 'DEFAULT',
+        name: 'Einzelcoachings',
+        shortName: 'Einzelcoachings',
+        referencePrefix: '',
+        triggers: [],
+        keywords: [],
+        groupLink: '',
+        menu: null,
+        packages: Object.freeze(standalone),
+      })
+    );
+  }
+
+  return { coachings, menus, universities: Array.from(uniMap.values()), source: 'legacy' };
 }
 
-const menus = loadMenus();
+const useLegacy = !process.env.CATALOG_FILE && (Boolean(COACHINGS_FILE) || Boolean(MENUS_FILE));
+const loaded = !useLegacy && fs.existsSync(CATALOG_FILE) ? loadFromCatalog(CATALOG_FILE) : loadFromLegacy();
+
+const coachings = loaded.coachings;
+const menus = loaded.menus;
+const universities = loaded.universities;
+
 const menuByCoaching = new Map();
 const entryByCoaching = new Map(); // coaching id → { menu, option }
 for (const menu of menus) {
@@ -121,20 +385,30 @@ for (const menu of menus) {
   }
 }
 
+const getCoaching = (id) => coachings.find((c) => c.id === id) || null;
+const getUniversity = (id) => universities.find((u) => u.id === id) || null;
+const getUniversityForCoaching = (coachingId) => {
+  const c = getCoaching(coachingId);
+  return c ? getUniversity(c.universityId) : null;
+};
+
 module.exports = {
   MODE,
   BANK,
   ACCOUNTS,
   CURRENCY,
   TIMEZONE,
+  CATALOG_SOURCE: loaded.source,
   coachings,
   menus,
-  getCoaching: (id) => coachings.find((c) => c.id === id) || null,
-  /** The menu a coaching belongs to, or null for a normal standalone coaching. */
+  universities,
+  getCoaching,
+  getUniversity,
+  getUniversityForCoaching,
   getMenuForCoaching: (id) => menuByCoaching.get(id) || null,
-  /** { menu, option } for a coaching sold through a menu, or null. */
   getMenuEntry: (id) => entryByCoaching.get(id) || null,
   getMenu: (id) => menus.find((m) => m.id === id) || null,
-  /** Coachings that may be found by keyword or AI: everything that is not a menu package. */
+  getBasePrice: (id) => getCoaching(id)?._basePrice ?? null,
+  getEffectivePrice: (id) => getCoaching(id)?.price ?? null,
   detectableCoachings: Object.freeze(coachings.filter((c) => !menuByCoaching.has(c.id))),
 };

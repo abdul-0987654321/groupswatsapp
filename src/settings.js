@@ -8,6 +8,8 @@ const DEFAULTS = {
   // Next Probestunde: the Zoom link and when it starts (local wall time, "2026-11-24T19:30").
   // Packages whose menu entry has a "reminder" text get the link an hour beforehand.
   zoomLink: '', zoomMeetingAt: '', zoomSent: { at: '', jids: [] },
+  // Central runtime pricing overrides: { [coachingId]: numericPrice }
+  pricingOverrides: {},
 };
 
 // Validators return the cleaned value or throw.
@@ -27,8 +29,8 @@ const VALIDATE = {
     return [...new Set(list)];
   },
   botEnabled: (v) => Boolean(v), // false = bot paused: messages are saved, but no replies
-  // last used customer/payment numbers, so a number is never given out twice (even after deleting)
-  counters: (v) => ({ K: Number(v?.K) || 0, Z: Number(v?.Z) || 0 }),
+  // last used customer/payment/participant numbers, so a number is never given out twice (even after deleting)
+  counters: (v) => ({ K: Number(v?.K) || 0, Z: Number(v?.Z) || 0, P: Number(v?.P) || 0 }),
   // salted scrypt hash, written only by auth.changePassword (never via the public settings API)
   dashboardPassword: (v) => {
     if (!v || typeof v.salt !== 'string' || typeof v.hash !== 'string') throw new Error('Ungültiges Passwort-Format');
@@ -51,6 +53,17 @@ const VALIDATE = {
   },
   // internal bookkeeping: who already got the link, for which meeting
   zoomSent: (v) => ({ at: String(v?.at || ''), jids: [...new Set((v?.jids || []).map(String))] }),
+  pricingOverrides: (v) => {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('Ungültige Preis-Konfiguration');
+    const out = {};
+    for (const [id, raw] of Object.entries(v)) {
+      if (raw == null || raw === '') continue;
+      const n = Number(raw);
+      if (!Number.isFinite(n) || n <= 0) throw new Error(`Ungültiger Preis für ${id}: muss > 0 sein`);
+      out[String(id)] = Math.round(n * 100) / 100;
+    }
+    return out;
+  },
 };
 
 function get(key) {
@@ -66,11 +79,11 @@ function set(key, value) {
 }
 
 // Settings the dashboard may read and change through /api/settings.
-const PUBLIC = ['botEnabled', 'botLanguage', 'adminNumbers', 'alertOnReview', 'alertOnVerified', 'zoomLink', 'zoomMeetingAt'];
+const PUBLIC = ['botEnabled', 'botLanguage', 'adminNumbers', 'alertOnReview', 'alertOnVerified', 'zoomLink', 'zoomMeetingAt', 'pricingOverrides'];
 
-/** Next number for "K" (customers) or "Z" (payments); never reuses a number, even after deletes. */
+/** Next number for "K" (customers), "Z" (payments) or "P" (participants); never reuses a number, even after deletes. */
 function nextNumber(prefix, existingMax) {
-  const counters = { K: 0, Z: 0, ...(get('counters') || {}) };
+  const counters = { K: 0, Z: 0, P: 0, ...(get('counters') || {}) };
   const n = Math.max(1000, counters[prefix] || 0, existingMax || 0) + 1;
   set('counters', { ...counters, [prefix]: n });
   return n;

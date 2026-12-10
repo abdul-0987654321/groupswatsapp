@@ -1,85 +1,26 @@
 # Coaching Payment Bot
 
-A WhatsApp bot (Baileys) for paid coachings. Customers message the number privately, pick a coaching, pay by bank transfer and send a screenshot. The bot checks the receipt (OpenAI vision plus rules in code) and sends the invite link to the paid group. Everything the customer sees is in German, and so is the dashboard.
+A WhatsApp bot (Baileys) for paid coachings and university tutoring cohorts. Customers message the number privately with a university codeword (e.g. `812`), pick a package, pay by bank transfer (full or partial transfers, with automatic trial session credit), and send a screenshot. The bot checks the receipt (OpenAI vision plus rules in code) and sends the invite link to the paid group.
 
-## Change prices, keywords and group links
+## Central Configuration (`config/catalog.json`)
 
-**`config/coachings.json` is the only file you need to edit.** It currently holds the five
-Chemie Nachhilfe packages, which customers reach through the trigger code `812` (see
-"Package menus" below). The example here shows the general shape, with standalone
-coachings that customers reach by keyword:
+**`config/catalog.json` is the single central file** for universities, codewords, courses/packages, prices, and group links. Bank details and mode (`live` / `trial` / `test`) live in `config/payment.json`.
 
-```json
-{
-  "C1":   { "name": "Sport Coaching", "keywords": ["sport"], "price": 75, "groupLink": "https://chat.whatsapp.com/XXXX" },
-  "C2":   { "name": "Money Coaching", "keywords": ["money", "geld"], "price": 80, "groupLink": "" },
-  "C3":   { "name": "Lang Coaching",  "keywords": ["lang", "sprache", "language"], "price": 85, "groupLink": "" },
-  "MAIN": { "name": "Main Coaching",  "keywords": ["main", "haupt"], "price": 90, "groupLink": "" }
-}
-```
+- **`packageTemplates`**: reusable course/package definitions (`PROBE`, `KOMPLETT`, `H1`, `H2`, plus any new courses you add).
+  - `isTrial`: marks a package as a trial session (e.g. Probestunde).
+  - `creditsTrial`: when `true`, any previously paid trial session in the **same university** is automatically credited toward this package price (e.g. `5 € trial + 95 € transfer = 100 €`).
+  - `grantsGroupAccess`: `false` for trial sessions that receive a Zoom link instead of a group link.
+- **`universities`**: list of universities (scales effortlessly to 15–20+ universities). Each entry has:
+  - `id`: unique isolation key (`universityId`) — participants, balances, trial credits, and revenue never mix across universities.
+  - `name` / `shortName`: displayed on the dashboard website tab and exports.
+  - `triggers`: unique codeword(s) for this university (e.g. `["812"]`).
+  - `groupLink`: WhatsApp group invite link for this university.
+  - `packages`: list of course/package keys offered (defaults to all `packageTemplates`).
+  - `prices`: per-university price overrides (e.g. `{ "PROBE": 10, "KOMPLETT": 120 }`).
 
-| Field | Meaning |
-|---|---|
-| `name` | Shown to the customer ("Das Sport Coaching kostet …") and in the dashboard. |
-| `keywords` | Words that pick this coaching, case-insensitive. German compounds ("Sportcoaching") and small typos ("sprot") are recognised. Keywords under 5 letters must match exactly, so "lang" doesn't match "lange". If no keyword matches, OpenAI is asked, and it may only answer with a code. |
-| `price` | Price in EUR. The amount on the receipt must equal this exactly. |
-| `groupLink` | WhatsApp group invite link. If it's empty, a verified customer is told the link follows shortly. They get it automatically the next time they write, or when you click "Link erneut senden" in the dashboard. |
+Live prices can also be updated directly in the dashboard under **Einstellungen → Zahlungsdaten & zentrale Preise** without editing files or redeploying.
 
-You can add or remove coachings. The key (`C1`, `MAIN`, …) is the internal code and should not change once payments exist for it; do not reuse a key that older payments still point at.
-
-If every coaching sits behind a menu — as it does now — the bot cannot ask "which coaching?",
-because no answer would match. A customer who writes anything else is asked for the code from
-the announcement instead, and OpenAI is never called for detection. The dashboard creates a tile for every entry.
-
-**How to apply a change:** edit the file on GitHub (pencil icon → "Commit changes"). Render redeploys automatically in about 2–3 minutes. WhatsApp reconnects from the stored session, so no new QR code is needed, and conversations in progress are kept.
-
-The bank details are in `config/payment.json` and are never written by the AI.
-
-## Package menus (`config/menus.json`)
-
-Some offers are sold as several packages at different prices. Those are reached by a **trigger code**
-instead of a keyword: the customer reads the packages and bank details in the group announcement,
-messages the code, and the bot shows a numbered list to pick from.
-
-```json
-{
-  "CHEMIE": {
-    "triggers": ["812"],
-    "keywords": ["chemie", "nachhilfe"],
-    "texts": {
-      "de": { "intro": "…", "requestReceipt": "…", "verified": "…", "retry": "…" },
-      "en": { "…": "…" }
-    },
-    "options": [
-      { "id": "CHEM_PROBE", "label": { "de": "Probestunde", "en": "Trial lesson" }, "keywords": ["probestunde"] }
-    ]
-  }
-}
-```
-
-| Field | Meaning |
-|---|---|
-| `triggers` | Codes that open the menu. A purely numeric code only counts when the message is just that code, so "Ich habe 812 Euro überwiesen" is not read as a booking. |
-| `keywords` | Words that also open the menu ("Chemie"), matched anywhere in the message. |
-| `texts` | Exactly what the customer reads, per language. Change the wording here, never in the code. `intro` is followed by the numbered list, which code builds from the options and the prices in `coachings.json`. |
-| `options` | The packages, in the order they are numbered. Each `id` must exist in `coachings.json` (that's where its price and group link live). Per-option `keywords` are optional; a customer can always just answer with the number. |
-| `options[].note` | Optional second line under a menu entry, e.g. `"alles mit drin"`. |
-| `options[].texts` | Optional wording for this one package, overriding the menu's. Used for the Probestunde, which is confirmed with a Zoom-link promise instead of the group link. |
-
-Each package is an ordinary coaching entry in `coachings.json`, so prices, group links, receipt
-checking, the review queue and the dashboard all work exactly as for any other coaching. Several
-packages may share one `groupLink`, and a package with an empty `groupLink` is confirmed without
-one — deliberately, for packages that are not sold with group access. **Packages are reachable only through their menu** — never by
-keyword or by the AI — so the bot still never reveals everything on offer.
-
-Payments are checked as strictly as everywhere else: the amount must match the package the customer
-picked, and anything unclear goes to **Offene Prüfungen** instead of granting access. Where several
-packages cost the same, the receipt cannot tell them apart — the package recorded is the one the
-customer selected. One consequence worth knowing: if the same person buys both 50 € halves on the
-same day, the second receipt is flagged as a possible duplicate and lands in the review queue, which
-is the intended behaviour.
-
-Menus are optional: delete `config/menus.json` and the bot behaves as it did before.
+**How to apply a config file change:** edit `config/catalog.json` on GitHub (or locally) and commit. Render redeploys automatically in about 2–3 minutes. WhatsApp reconnects from the stored session, so no new QR code is needed.
 
 ## Test mode vs. live mode
 `config/payment.json` holds two payment profiles:

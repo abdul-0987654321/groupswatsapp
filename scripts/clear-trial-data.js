@@ -22,8 +22,8 @@
 const { createSheetsBackend } = require('../src/storage/backend-sheets');
 
 const PROTECTED = ['session', 'settings'];
-const DEFAULT_TABLES = ['customers', 'payments', 'chat'];
-const KEYS = { customers: 'jid', payments: 'id', chat: 'id' };
+const DEFAULT_TABLES = ['customers', 'participants', 'payments', 'chat'];
+const KEYS = { customers: 'jid', participants: 'key', payments: 'id', chat: 'id' };
 
 function parseArgs(argv) {
   const args = { yes: false, tables: DEFAULT_TABLES };

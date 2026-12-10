@@ -10,41 +10,48 @@
 <body>
 <div id="nav"></div>
 <main>
-  <h1>Übersicht</h1>
-  <p class="lead">Hier siehst du auf einen Blick, wie viele Kunden bezahlt haben und was noch zu tun ist.</p>
+  <h1 id="pageHeading">Übersicht</h1>
+  <p class="lead" id="pageLead">Hier siehst du auf einen Blick alle Universitäten, bezahlte Beträge, offene Teilzahlungen und Prüfungen.</p>
   <div id="todo"></div>
   <div id="err"></div>
-  <div class="grid" id="kpis"></div>
 
-  <div class="section-title"><h2 id="tilesTitle">Coachings</h2><span class="muted">Klicke auf ein Coaching für alle Zahlungen</span></div>
-  <div class="grid tiles" id="tiles"></div>
-
-  <div class="card" style="margin-top:18px">
-    <h2>Mitglieder &amp; Umsatz pro <span class="catLabel">Coaching</span></h2>
-    <div class="legend"><span><i style="background:#6b9cf7"></i>Mitglieder</span><span><i style="background:#2fb36a"></i>Umsatz gesamt</span></div>
-    <div class="bars" id="chart"></div>
+  <div class="uni-bar" id="uniBar" hidden>
+    <div class="uni-tabs" id="uniTabs" role="tablist" aria-label="Universitäten"></div>
+    <input type="search" class="uni-search" id="uniTabSearch" placeholder="Universität suchen…" aria-label="Universität suchen" hidden>
   </div>
+
+  <div id="viewRoot"></div>
 
   <details class="help">
     <summary>So funktioniert der Bot</summary>
     <ol>
-      <li>Ein Kunde schreibt dem Bot auf WhatsApp und nennt das Coaching.</li>
-      <li>Der Bot schickt Preis und Bankdaten. Der Kunde überweist und schickt einen Screenshot.</li>
-      <li>Der Bot prüft den Beleg automatisch. Passt alles, bekommt der Kunde sofort den Gruppenlink.</li>
-      <li>Passt etwas nicht, landet der Beleg unter <a href="/pruefungen">Offene Prüfungen</a>. Dort klickst du auf <b>Bestätigen</b> oder <b>Ablehnen</b> – der Kunde wird automatisch informiert.</li>
+      <li>Ein Teilnehmer schreibt dem Bot auf WhatsApp das Codewort seiner Universität (z.&nbsp;B. <b>812</b>) und wählt sein Paket.</li>
+      <li>Der Bot schickt Preis und Bankdaten – bei vorheriger Probestunde in derselben Universität wird der Probetermin automatisch angerechnet.</li>
+      <li>Teilzahlungen und mehrere Überweisungen werden pro Teilnehmer aufsummiert; der Restbetrag bleibt als <b>Offen / Teilzahlung</b> sichtbar.</li>
+      <li>Sobald der volle Paketpreis bezahlt ist, schaltet der Bot den Teilnehmer frei und verschickt automatisch den Gruppenlink.</li>
     </ol>
   </details>
 </main>
 <script src="/app.js"></script>
 <script src="/nav.js"></script>
 <script>
+let overviewData = null;
+let activeUniId = parseUniFromPath();
+let participantFilter = 'ALL';
+let participantSearch = '';
+
+function parseUniFromPath() {
+  const m = location.pathname.match(/^\/uni\/([^/]+)/);
+  return m ? decodeURIComponent(m[1]) : null;
+}
+
 function drawTodo(s) {
   const items = [];
   if (!s.whatsapp.connected && !['starting', 'reconnecting'].includes(s.whatsapp.status)) {
     items.push(`<div class="banner err row" style="justify-content:space-between"><span><b>WhatsApp ist nicht verbunden.</b> Der Bot kann gerade keine Nachrichten beantworten.</span><a class="btn primary" href="/whatsapp">Jetzt verbinden</a></div>`);
   }
   if (s.openReviews) {
-    items.push(`<div class="banner warn row" style="justify-content:space-between"><span><b>${s.openReviews} ${s.openReviews === 1 ? 'Zahlung wartet' : 'Zahlungen warten'} auf deine Prüfung.</b> Die Kunden warten auf ihren Gruppenlink.</span><a class="btn primary" href="/pruefungen">Jetzt prüfen</a></div>`);
+    items.push(`<div class="banner warn row" style="justify-content:space-between"><span><b>${s.openReviews} ${s.openReviews === 1 ? 'Zahlung wartet' : 'Zahlungen warten'} auf deine Prüfung.</b> Die Kunden warten auf eine Rückmeldung.</span><a class="btn primary" href="/pruefungen">Jetzt prüfen</a></div>`);
   }
   if (!s.adminNumbers) {
     items.push(`<div class="banner info row" style="justify-content:space-between"><span>Tipp: Trag deine Handynummer ein, dann bekommst du bei neuen Prüfungen eine WhatsApp-Nachricht.</span><a class="btn" href="/einstellungen">Einstellungen</a></div>`);
@@ -55,38 +62,237 @@ function drawTodo(s) {
 }
 window.addEventListener('summary', (e) => drawTodo(e.detail));
 
-async function load() {
-  let d;
-  try { d = await api('/api/overview'); } catch (e) { document.getElementById('err').innerHTML = `<div class="banner err">${esc(e.message)}</div>`; return; }
-  document.querySelectorAll('.catLabel').forEach((el) => (el.textContent = d.categoryLabel));
-  document.getElementById('tilesTitle').textContent = d.categoryLabel + 's';
+function renderTabs(universities) {
+  const bar = document.getElementById('uniBar');
+  const tabs = document.getElementById('uniTabs');
+  const searchEl = document.getElementById('uniTabSearch');
+  bar.hidden = false;
+  searchEl.hidden = universities.length <= 6;
+  const q = searchEl.value.trim().toLowerCase();
+  const visibleUnis = q
+    ? universities.filter((u) => [u.name, u.shortName, ...(u.triggers || [])].some((v) => String(v).toLowerCase().includes(q)))
+    : universities;
+
+  const allTab = `<a href="/" class="uni-tab ${!activeUniId ? 'active' : ''}" data-uni="">Gesamtübersicht <span class="code-tag">${universities.length}</span></a>`;
+  const uniTabs = visibleUnis.map((u) => {
+    const code = (u.triggers && u.triggers[0]) ? `<span class="code-tag">${esc(u.triggers[0])}</span>` : '';
+    const badge = u.openReviews ? `<span class="badge">${u.openReviews}</span>` : '';
+    return `<a href="/uni/${encodeURIComponent(u.id)}" class="uni-tab ${activeUniId === u.id ? 'active' : ''}" data-uni="${esc(u.id)}">${esc(u.shortName || u.name)}${code}${badge}</a>`;
+  }).join('');
+  tabs.innerHTML = allTab + uniTabs;
+}
+
+function renderOverview(d) {
   const k = d.kpis;
-  document.getElementById('kpis').innerHTML = [
-    ['Bestätigte Mitglieder', k.members, 'alle Coachings'],
-    ['Umsatz diesen Monat', euro(k.revenueMonth), ''],
-    ['Umsatz gesamt', euro(k.revenue), ''],
+  document.getElementById('pageHeading').textContent = 'Gesamtübersicht';
+  document.querySelector('.topbar .title').textContent = 'Übersicht';
+  document.title = 'Übersicht – Coaching-Dashboard';
+  document.getElementById('pageLead').textContent = 'Aggregierte Auswertung über alle Universitäten – jede Universität bleibt intern strikt getrennt.';
+
+  const kpiCards = [
+    ['Teilnehmer gesamt', k.totalParticipants, `${k.paidParticipants} bezahlt · ${k.openPartialParticipants} offen / Teilzahlung`],
+    ['Umsatz bezahlt (gesamt)', euro(k.revenue), `diesen Monat: ${euro(k.revenueMonth)}`],
+    ['Offen / Teilzahlung', euro(k.openAmount), `${k.openPartialParticipants} ${k.openPartialParticipants === 1 ? 'Teilnehmer' : 'Teilnehmer'} mit offenem Betrag`],
     ['Offene Prüfungen', `<a href="/pruefungen">${k.openReviews}</a>`, k.openReviews ? 'warten auf dich' : 'alles erledigt ✓'],
   ].map(([l, v, h]) => `<div class="card kpi"><div class="label">${l}</div><div class="value">${v}</div><div class="hint">${h}</div></div>`).join('');
-  document.getElementById('tiles').innerHTML = d.categories.map((c) => `
+
+  const tiles = d.universities.map((u) => `
+    <a class="card tile" href="/uni/${encodeURIComponent(u.id)}" data-uni-link="${esc(u.id)}">
+      <h3>${esc(u.name)}${u.openReviews ? ` <span class="badge">${u.openReviews} offen</span>` : ''}</h3>
+      <div class="price">${u.triggers?.length ? `Codewort: ${esc(u.triggers.join(', '))}` : 'Direkt'} · ${u.packages.length} Pakete</div>
+      <div class="stats">
+        <div><b>${u.totalParticipants}</b><span class="muted">Teilnehmer (${u.paidParticipants} bez.)</span></div>
+        <div><b>${euro(u.revenue)}</b><span class="muted">Bezahlt</span></div>
+        <div><b>${euro(u.openAmount)}</b><span class="muted">Offen / Teilz. (${u.openPartialParticipants})</span></div>
+        <div><b>${euro(u.revenueMonth)}</b><span class="muted">Diesen Monat</span></div>
+      </div>
+      <span class="open">Universität öffnen →</span>
+    </a>`).join('');
+
+  const maxRev = Math.max(1, ...d.universities.map((u) => Math.max(u.revenue, u.openAmount)));
+  const maxMembers = Math.max(1, ...d.universities.map((u) => u.totalParticipants));
+  const chart = d.universities.map((u) => `
+    <div>${esc(u.shortName || u.name)}</div>
+    <div>
+      <div class="bar-row"><div class="bar members" style="width:${(u.totalParticipants / maxMembers) * 76}%"></div>${u.totalParticipants} Teilnehmer (${u.paidParticipants} bezahlt)</div>
+      <div class="bar-row"><div class="bar revenue" style="width:${(u.revenue / maxRev) * 76}%"></div>Bezahlt: ${euro(u.revenue)}</div>
+      <div class="bar-row"><div class="bar open" style="width:${(u.openAmount / maxRev) * 76}%"></div>Offen: ${euro(u.openAmount)}</div>
+    </div>`).join('');
+
+  document.getElementById('viewRoot').innerHTML = `
+    <div class="grid">${kpiCards}</div>
+    <div class="section-title"><h2>Universitäten (${d.universities.length})</h2><span class="muted">Klicke auf eine Universität für strikt getrennte Teilnehmer &amp; Zahlungen</span></div>
+    <div class="grid tiles">${tiles}</div>
+    <div class="card" style="margin-top:18px">
+      <h2>Teilnehmer &amp; Umsatz pro Universität</h2>
+      <div class="legend"><span><i style="background:#6b9cf7"></i>Teilnehmer</span><span><i style="background:#2fb36a"></i>Bezahlt</span><span><i style="background:#f59e0b"></i>Offen / Teilzahlung</span></div>
+      <div class="bars">${chart}</div>
+    </div>`;
+}
+
+async function renderUniversity(uniId) {
+  let d;
+  try {
+    d = await api('/api/universities/' + encodeURIComponent(uniId));
+  } catch (e) {
+    document.getElementById('err').innerHTML = `<div class="banner err">${esc(e.message)}</div>`;
+    return;
+  }
+  const u = d.university;
+  const k = d.kpis;
+  document.getElementById('pageHeading').textContent = u.name;
+  document.querySelector('.topbar .title').textContent = u.name;
+  document.title = `${u.name} – Coaching-Dashboard`;
+  document.getElementById('pageLead').textContent = `${u.triggers?.length ? `Codewort: ${u.triggers.join(', ')} · ` : ''}Streng getrennte Ansicht für ${u.name}.`;
+
+  const kpiCards = [
+    ['Teilnehmer', k.totalParticipants, `${k.paidParticipants} bezahlt · ${k.openPartialParticipants} offen / Teilzahlung`],
+    ['Umsatz bezahlt', euro(k.revenue), `diesen Monat: ${euro(k.revenueMonth)}`],
+    ['Offen / Teilzahlung', euro(k.openAmount), `${k.openPartialParticipants} Teilnehmer mit Restbetrag`],
+    ['Offene Prüfungen', k.openReviews, k.openReviews ? `<a href="/pruefungen?uni=${encodeURIComponent(u.id)}">jetzt prüfen</a>` : 'alles erledigt ✓'],
+  ].map(([l, v, h]) => `<div class="card kpi"><div class="label">${l}</div><div class="value">${v}</div><div class="hint">${h}</div></div>`).join('');
+
+  const pkgTiles = d.packages.map((c) => `
     <a class="card tile" href="/kategorie/${encodeURIComponent(c.id)}">
       <h3>${esc(c.name)}${c.openReviews ? ` <span class="badge">${c.openReviews} offen</span>` : ''}</h3>
       <div class="price">${euro(c.price)}</div>
-      <div class="stats"><div><b>${c.members}</b><span class="muted">Mitglieder</span></div><div><b>${euro(c.revenue)}</b><span class="muted">Umsatz</span></div></div>
+      <div class="stats"><div><b>${c.members}</b><span class="muted">Freigeschaltet</span></div><div><b>${euro(c.revenue)}</b><span class="muted">Umsatz</span></div></div>
       ${c.linkConfigured ? '' : c.linkIntentionallyNone
         ? '<div class="muted" style="margin-top:8px">Ohne Gruppenlink – Zugang per PN</div>'
         : '<div class="muted" style="margin-top:8px;color:#8a5a00">⚠ Kein Gruppenlink eingetragen</div>'}
-      <span class="open">Zahlungen ansehen →</span>
+      <span class="open">Paket-Zahlungen →</span>
     </a>`).join('');
-  const maxM = Math.max(1, ...d.categories.map((c) => c.members));
-  const maxR = Math.max(1, ...d.categories.map((c) => c.revenue));
-  document.getElementById('chart').innerHTML = d.categories.map((c) => `
-    <div>${esc(c.name)}</div>
-    <div>
-      <div class="bar-row"><div class="bar members" style="width:${(c.members / maxM) * 78}%"></div>${c.members}</div>
-      <div class="bar-row"><div class="bar revenue" style="width:${(c.revenue / maxR) * 78}%"></div>${euro(c.revenue)}</div>
-    </div>`).join('');
+
+  document.getElementById('viewRoot').innerHTML = `
+    <div class="uni-header">
+      <div class="row">
+        ${u.triggers?.map((t) => `<span class="pill" style="background:var(--accent-soft);color:var(--accent-dark)">Codewort: ${esc(t)}</span>`).join('') || ''}
+      </div>
+      <a class="btn" href="/api/universities/${encodeURIComponent(u.id)}/export.csv">⬇ Teilnehmer &amp; Salden (CSV)</a>
+    </div>
+    <div class="grid">${kpiCards}</div>
+    <div class="section-title"><h2>Pakete &amp; Kurse</h2><span class="muted">Preise aus der zentralen Konfiguration</span></div>
+    <div class="grid tiles">${pkgTiles}</div>
+    <div class="card" style="margin-top:18px">
+      <div class="row" style="justify-content:space-between;margin-bottom:10px">
+        <h2 style="margin:0">Teilnehmer &amp; Zahlungsstatus (${d.participants.length})</h2>
+        <div class="filter-pills" id="ptFilter">
+          <button type="button" data-f="ALL" class="${participantFilter === 'ALL' ? 'active' : ''}">Alle</button>
+          <button type="button" data-f="PAID" class="${participantFilter === 'PAID' ? 'active' : ''}">Bezahlt</button>
+          <button type="button" data-f="PARTIAL" class="${participantFilter === 'PARTIAL' ? 'active' : ''}">Offen / Teilzahlung</button>
+          <button type="button" data-f="OPEN" class="${participantFilter === 'OPEN' ? 'active' : ''}">Offen (0 €)</button>
+        </div>
+      </div>
+      <div class="toolbar">
+        <input type="search" id="ptSearch" value="${esc(participantSearch)}" placeholder="Teilnehmer suchen (Name, Telefon, Paket)…">
+        <span class="muted" id="ptCount"></span>
+      </div>
+      <div class="table-wrap"><table class="cards">
+        <thead><tr><th>ID</th><th>Name</th><th>Telefon</th><th>Paket</th><th>Paketpreis</th><th>Probetermin-Anr.</th><th>Bezahlt</th><th>Offen</th><th>Status</th></tr></thead>
+        <tbody id="ptBody"></tbody>
+      </table></div>
+    </div>
+    <div class="card">
+      <h2>Einzelne Zahlungsbelege (${d.rows.length})</h2>
+      <div id="uniPaymentsTable"></div>
+    </div>`;
+
+  const drawParticipants = () => {
+    const q = participantSearch.trim().toLowerCase();
+    const digits = q.replace(/\D/g, '');
+    const list = d.participants.filter((pt) => {
+      if (participantFilter === 'PAID' && pt.paymentStatus !== 'PAID') return false;
+      if (participantFilter === 'PARTIAL' && pt.paymentStatus !== 'PARTIAL' && pt.paymentStatus !== 'OPEN') return false;
+      if (participantFilter === 'OPEN' && pt.paymentStatus !== 'OPEN') return false;
+      if (!q) return true;
+      return [pt.id, pt.customerId, pt.name, pt.packageName].some((v) => String(v || '').toLowerCase().includes(q)) ||
+        (digits.length >= 3 && String(pt.phone || '').replace(/\D/g, '').includes(digits));
+    });
+    document.getElementById('ptCount').textContent = `${list.length} von ${d.participants.length}`;
+    const cell = (col, label, val) => `<td data-col="${col}"><span class="cell-label">${label}</span><span class="cell-val">${val}</span></td>`;
+    document.getElementById('ptBody').innerHTML = list.length ? list.map((pt) => `
+      <tr class="${pt.latestPaymentId ? 'clickable' : ''}" ${pt.latestPaymentId ? `data-pay="${esc(pt.latestPaymentId)}"` : ''}>
+        ${cell('id', 'ID', `${esc(pt.id)}<span class="muted sub">${esc(pt.customerId)}</span>`)}
+        ${cell('name', 'Name', esc(pt.name))}
+        ${cell('phone', 'Telefon', esc(pt.phone))}
+        ${cell('coaching', 'Paket', esc(pt.packageName))}
+        ${cell('price', 'Paketpreis', euro(pt.packagePrice))}
+        ${cell('credit', 'Probetermin-Anr.', pt.trialCredited > 0 ? euro(pt.trialCredited) : '–')}
+        ${cell('paid', 'Bezahlt', `${euro(pt.totalPaid)}${pt.transferCount > 1 ? ` <span class="muted">(${pt.transferCount}×)</span>` : ''}`)}
+        ${cell('open', 'Offen', pt.remainingAmount > 0 ? `<b>${euro(pt.remainingAmount)}</b>` : euro(0))}
+        ${cell('status', 'Status', participantStatusPill(pt.paymentStatus))}
+      </tr>`).join('') : '<tr class="empty-row"><td colspan="9"><div class="empty-state"><div class="big">📭</div>Keine Teilnehmer.</div></td></tr>';
+  };
+
+  document.getElementById('ptFilter').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-f]');
+    if (!b) return;
+    participantFilter = b.dataset.f;
+    document.querySelectorAll('#ptFilter button').forEach((x) => x.classList.toggle('active', x.dataset.f === participantFilter));
+    drawParticipants();
+  });
+  document.getElementById('ptSearch').addEventListener('input', (e) => {
+    participantSearch = e.target.value;
+    drawParticipants();
+  });
+  document.getElementById('ptBody').addEventListener('click', (e) => {
+    const tr = e.target.closest('tr[data-pay]');
+    if (tr) openPayment(tr.dataset.pay, () => { load(); window.refreshSummary?.(); });
+  });
+  drawParticipants();
+
+  renderPaymentTable(document.getElementById('uniPaymentsTable'), d.rows, {
+    showCoaching: true,
+    onChange: () => { load(); window.refreshSummary?.(); },
+  });
 }
-load(); setInterval(load, 30000);
+
+async function selectUniversity(uniId, { push = true } = {}) {
+  activeUniId = uniId || null;
+  if (push) {
+    const nextPath = activeUniId ? `/uni/${encodeURIComponent(activeUniId)}` : '/';
+    if (location.pathname !== nextPath) history.pushState({ uniId: activeUniId }, '', nextPath);
+  }
+  if (overviewData) renderTabs(overviewData.universities);
+  if (activeUniId) await renderUniversity(activeUniId);
+  else if (overviewData) renderOverview(overviewData);
+}
+
+document.getElementById('uniTabs').addEventListener('click', (e) => {
+  const a = e.target.closest('a[data-uni]');
+  if (!a) return;
+  e.preventDefault();
+  selectUniversity(a.dataset.uni || null);
+});
+document.getElementById('viewRoot').addEventListener('click', (e) => {
+  const a = e.target.closest('a[data-uni-link]');
+  if (!a) return;
+  e.preventDefault();
+  selectUniversity(a.dataset.uniLink);
+});
+document.getElementById('uniTabSearch').addEventListener('input', () => {
+  if (overviewData) renderTabs(overviewData.universities);
+});
+window.addEventListener('popstate', () => {
+  selectUniversity(parseUniFromPath(), { push: false });
+});
+
+async function load() {
+  try {
+    document.getElementById('err').innerHTML = '';
+    overviewData = await api('/api/overview');
+    if (activeUniId && !overviewData.universities.some((u) => u.id === activeUniId)) {
+      activeUniId = null;
+    }
+    renderTabs(overviewData.universities);
+    if (activeUniId) await renderUniversity(activeUniId);
+    else renderOverview(overviewData);
+  } catch (e) {
+    document.getElementById('err').innerHTML = `<div class="banner err">${esc(e.message)}</div>`;
+  }
+}
+load();
+setInterval(load, 30000);
 </script>
 </body>
 </html>

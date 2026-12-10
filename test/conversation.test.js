@@ -118,7 +118,7 @@ test('full flow: verified receipt → link; writing again → same link, no rest
 });
 
 test('needs review → admin confirms → link sent automatically', async () => {
-  const queue = [goodReceipt(70)]; // wrong amount
+  const queue = [goodReceipt(80, { recipientIsExpected: false, aiNotes: 'Abweichendes Konto.' })];
   const h = await createHarness({ receipts: { next: () => queue.shift() } });
   require('../src/config').getCoaching('C2').groupLink = 'https://chat.whatsapp.com/TEST-MONEY';
   const jid = h.phoneJid(9);
@@ -127,7 +127,7 @@ test('needs review → admin confirms → link sent automatically', async () => 
   assert.deepStrictEqual(await h.say(h.textMsg(jid, 'und?')), ['Deine Zahlung wird gerade noch geprüft. Du bekommst gleich Bescheid.']);
   const [p] = h.payments.all();
   assert.strictEqual(p.status, 'NEEDS_REVIEW');
-  assert.deepStrictEqual(p.reasons, ['Falscher Betrag: 70,00 € statt 80,00 €']);
+  assert.deepStrictEqual(p.reasons, ['KI: Empfänger passt nicht zum erwarteten Konto – Abweichendes Konto.']);
   const before = h.sent.length;
   assert.deepStrictEqual(await h.conversation.approvePayment(p.id), { ok: true });
   assert.deepStrictEqual(h.sent.slice(before).map((s) => s.text), ['Zahlung bestätigt ✅ Hier ist dein Link zur Coaching-Gruppe: https://chat.whatsapp.com/TEST-MONEY']);
@@ -201,7 +201,7 @@ test('if OpenAI fails, the receipt goes to review (never lost, never rejected)',
 });
 
 test('admin decisions are refused while WhatsApp is disconnected (customer must always be told)', async () => {
-  const queue = [goodReceipt(1)];
+  const queue = [goodReceipt(999)]; // overpayment → review
   const h = await createHarness({ receipts: { next: () => queue.shift() } });
   const jid = h.phoneJid(16);
   await h.say(h.textMsg(jid, 'Sport'));
@@ -271,7 +271,7 @@ test('verified customer: "Hi" → link again; "new group" → asks which coachin
 });
 
 test('admin alerts: review and auto-verified payments are reported to the admin number', async () => {
-  const queue = [goodReceipt(70), goodReceipt(80)];
+  const queue = [goodReceipt(170), goodReceipt(80)];
   const h = await createHarness({ receipts: { next: () => queue.shift() } });
   require('../src/config').getCoaching('C2').groupLink = 'https://chat.whatsapp.com/TEST-MONEY';
   const settings = require('../src/settings');
@@ -286,7 +286,7 @@ test('admin alerts: review and auto-verified payments are reported to the admin 
   await tick();
   const reviewAlert = h.sent.filter(admin).map((s) => s.text);
   assert.strictEqual(reviewAlert.length, 1);
-  assert.match(reviewAlert[0], /^⚠️ Neue Zahlung zur Prüfung\nKunde: Max Muster – \+491700000030\nCoaching: Money Coaching \(80 €\)\nBetrag laut Beleg: 70 €\nZahlung: Z-\d+\nGründe: Falscher Betrag/);
+  assert.match(reviewAlert[0], /^⚠️ Neue Zahlung zur Prüfung\nKunde: Max Muster – \+491700000030\n(?:Universität: .+\n)?Coaching: Money Coaching \(80 €\)\nBetrag laut Beleg: 170 €\nZahlung: Z-\d+\nGründe: Falscher Betrag/);
   assert.strictEqual(h.sent.filter((s) => s.jid === '923001112223@s.whatsapp.net').length, 1, 'all admin numbers get it');
 
   const jid2 = h.phoneJid(31);
@@ -294,7 +294,7 @@ test('admin alerts: review and auto-verified payments are reported to the admin 
   await h.say(h.imageMsg(jid2, await img(31)));
   await tick();
   const all = h.sent.filter(admin).map((s) => s.text);
-  assert.match(all[1], /^✅ Zahlung bestätigt – Gruppenlink gesendet\nKunde: Max Muster – \+491700000031\nCoaching: Money Coaching \(80 €\)/);
+  assert.match(all[1], /^✅ Zahlung bestätigt – Gruppenlink gesendet\nKunde: Max Muster – \+491700000031\n(?:Universität: .+\n)?Coaching: Money Coaching \(80 €\)/);
 
   settings.set('alertOnVerified', false);
   const jid3 = h.phoneJid(32);
@@ -346,7 +346,7 @@ test('deleting a customer lets the same number start fresh (and reuse its screen
   await h.say(h.imageMsg(jid, shot));
   assert.strictEqual(h.customers.get(jid).stage, 'verified');
   const removed = h.customers.deleteCustomer(jid);
-  assert.deepStrictEqual({ ...removed, chat: removed.chat > 0 }, { customer: true, chat: true, payments: 1 });
+  assert.deepStrictEqual({ ...removed, chat: removed.chat > 0 }, { customer: true, chat: true, payments: 1, participants: 1 });
   assert.deepStrictEqual(await h.say(h.textMsg(jid, 'Hallo')), ['Willkommen! Für welches Coaching interessierst du dich?']);
   await h.say(h.textMsg(jid, 'Sport'));
   assert.match((await h.say(h.imageMsg(jid, shot)))[0], /^Zahlung bestätigt ✅/, 'no duplicate after reset');

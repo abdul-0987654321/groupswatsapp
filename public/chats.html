@@ -15,7 +15,10 @@
   <div id="err"></div>
   <div class="card chats" id="chats">
     <div class="list">
-      <div class="search"><input type="search" id="q" placeholder="Suche nach Name, ID oder Telefon…" aria-label="Suche"></div>
+      <div class="search stack" style="gap:6px">
+        <input type="search" id="q" placeholder="Suche nach Name, ID oder Telefon…" aria-label="Suche">
+        <select id="uniFilter" hidden aria-label="Universität filtern"></select>
+      </div>
       <div class="items" id="items"><p class="muted" style="padding:12px">Lade…</p></div>
     </div>
     <div class="conv" id="conv"><div class="empty"><div style="font-size:34px">💬</div>Wähle links einen Chat aus.</div></div>
@@ -25,6 +28,7 @@
 <script src="/nav.js"></script>
 <script>
 let rows = [];
+let selectedUni = '';
 let current = decodeURIComponent(location.hash.slice(1)) || null;
 const box = document.getElementById('chats');
 
@@ -39,18 +43,30 @@ function when(iso) {
 function drawList() {
   const q = document.getElementById('q').value.trim().toLowerCase();
   const digits = q.replace(/\D/g, '');
-  const shown = rows.filter((r) => !q || [r.name, r.customerId].some((v) => String(v).toLowerCase().includes(q)) || (digits.length >= 3 && r.phone.replace(/\D/g, '').includes(digits)));
+  const shown = rows.filter((r) => !q || [r.name, r.customerId, r.universityName].some((v) => String(v || '').toLowerCase().includes(q)) || (digits.length >= 3 && r.phone.replace(/\D/g, '').includes(digits)));
   document.getElementById('items').innerHTML = shown.length ? shown.map((r) => `
     <a class="item ${r.jid === current ? 'active' : ''}" data-jid="${esc(r.jid)}">
       <div class="top"><span class="name">${esc(r.name)}</span><span class="when">${esc(when(r.lastAt))}</span></div>
       <div class="snippet">${r.lastDirection === 'out' ? '↩ ' : ''}${esc(r.lastText)}</div>
-      <div class="row" style="gap:6px;margin-top:4px">${r.stageLabel ? `<span class="pill" style="background:#eef1f5">${esc(r.stageLabel)}</span>` : ''}${r.paymentStatus ? statusPill(r.paymentStatus) : ''}<span class="muted" style="font-size:12px">${esc(r.phone)}</span></div>
+      <div class="row" style="gap:6px;margin-top:4px">${r.universityName ? `<span class="pill" style="background:var(--accent-soft);color:var(--accent-dark)">${esc(r.universityName)}</span>` : ''}${r.stageLabel ? `<span class="pill" style="background:#eef1f5">${esc(r.stageLabel)}</span>` : ''}${r.paymentStatus ? statusPill(r.paymentStatus) : ''}<span class="muted" style="font-size:12px">${esc(r.phone)}</span></div>
     </a>`).join('') : '<p class="muted" style="padding:12px">Keine Chats.</p>';
 }
 
 async function loadList() {
-  try { rows = (await api('/api/chats')).rows; drawList(); }
-  catch (e) { document.getElementById('err').innerHTML = `<div class="banner err">${esc(e.message)}</div>`; }
+  try {
+    const q = selectedUni ? `?universityId=${encodeURIComponent(selectedUni)}` : '';
+    const d = await api('/api/chats' + q);
+    rows = d.rows;
+    const sel = document.getElementById('uniFilter');
+    if (d.universities && d.universities.length > 1) {
+      sel.hidden = false;
+      sel.innerHTML = `<option value="">Alle Universitäten</option>` +
+        d.universities.map((u) => `<option value="${esc(u.id)}" ${u.id === selectedUni ? 'selected' : ''}>${esc(u.name)}</option>`).join('');
+    } else {
+      sel.hidden = true;
+    }
+    drawList();
+  } catch (e) { document.getElementById('err').innerHTML = `<div class="banner err">${esc(e.message)}</div>`; }
 }
 
 async function loadConv(keepScroll) {
@@ -98,6 +114,10 @@ document.getElementById('items').addEventListener('click', (e) => {
   loadConv(false);
 });
 document.getElementById('q').addEventListener('input', drawList);
+document.getElementById('uniFilter').addEventListener('change', (e) => {
+  selectedUni = e.target.value;
+  loadList();
+});
 
 loadList().then(() => { if (current) { box.classList.add('open'); loadConv(false); } });
 setInterval(() => { loadList(); loadConv(true); }, 8000);

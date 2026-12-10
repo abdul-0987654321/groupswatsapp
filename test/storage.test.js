@@ -6,7 +6,7 @@ const { createSheetsBackend } = require('../src/storage/backend-sheets');
 
 // db.js is a singleton; load a fresh copy per test.
 function freshDb() {
-  for (const k of Object.keys(require.cache)) if (k.includes('/src/storage/')) delete require.cache[k];
+  for (const k of Object.keys(require.cache)) if (/[\\/]src[\\/]storage[\\/]/.test(k)) delete require.cache[k];
   return { db: require('../src/storage/db'), auth: require('../src/storage/auth-state') };
 }
 

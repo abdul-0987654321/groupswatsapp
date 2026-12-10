@@ -55,7 +55,7 @@ app.get('/api/whatsapp', (req, res) => {
 app.post('/api/whatsapp/connect', async (req, res) => res.json(await bot.start()));
 app.post('/api/whatsapp/relink', async (req, res) => res.json(await bot.logoutAndRelink()));
 const settings = require('./settings');
-const { MODE, BANK, ACCOUNTS, CURRENCY, coachings } = require('./config');
+const { MODE, BANK, ACCOUNTS, CURRENCY, coachings, universities } = require('./config');
 app.get('/api/settings', (req, res) =>
   res.json({
     ok: true,
@@ -64,7 +64,32 @@ app.get('/api/settings', (req, res) =>
     currency: CURRENCY,
     account: { recipient: BANK.recipient, account: BANK.account, bankName: BANK.bankName },
     accounts: ACCOUNTS.map((a) => ({ recipient: a.recipient, account: a.account, bankName: a.bankName })),
-    prices: coachings.map((c) => ({ id: c.id, name: c.name, price: c.price, hasLink: Boolean(c.groupLink) })),
+    prices: coachings.map((c) => ({
+      id: c.id,
+      name: c.name,
+      universityId: c.universityId,
+      universityName: c.universityName,
+      price: c.price,
+      basePrice: c._basePrice,
+      isTrial: c.isTrial,
+      creditsTrial: c.creditsTrial,
+      hasLink: Boolean(c.groupLink),
+    })),
+    universities: universities.map((u) => ({
+      id: u.id,
+      name: u.name,
+      shortName: u.shortName,
+      triggers: u.triggers,
+      packages: u.packages.map((c) => ({
+        id: c.id,
+        name: c.name,
+        price: c.price,
+        basePrice: c._basePrice,
+        isTrial: c.isTrial,
+        creditsTrial: c.creditsTrial,
+        hasLink: Boolean(c.groupLink),
+      })),
+    })),
     password: auth.passwordInfo(),
   })
 );

@@ -66,9 +66,10 @@
   </div>
 
   <div class="card">
-    <h2>💶 Zahlungsdaten &amp; Preise</h2>
+    <h2>💶 Zahlungsdaten &amp; zentrale Preise</h2>
     <div id="payInfo" class="muted">Lade…</div>
-    <p class="muted" style="margin-bottom:0;font-size:13px">Preise, Stichwörter und Gruppenlinks stehen in <b>config/coachings.json</b>, die Bankdaten in <b>config/payment.json</b> (auf GitHub ändern – Render übernimmt es automatisch in 2–3 Minuten).</p>
+    <div id="pricingEditor" style="margin-top:16px"></div>
+    <p class="muted" style="margin-bottom:0;font-size:13px">Neue Universitäten, Codewörter, Kurse und Standardpreise stehen zentral in <b>config/catalog.json</b>, die Bankdaten in <b>config/payment.json</b>. Im Live-Modus kannst du Preise hier zusätzlich direkt ohne Code-Änderung anpassen.</p>
   </div>
 </main>
 <script src="/app.js"></script>
@@ -81,6 +82,48 @@ async function save(body, okText) {
     window.refreshSummary?.();
     return j;
   } catch (e) { ui.toast(e.message, 'err', 7000); throw e; }
+}
+
+async function loadPricing() {
+  const p = await api('/api/pricing');
+  const box = document.getElementById('pricingEditor');
+  box.innerHTML = p.universities.map((u) => `
+    <div style="margin-bottom:16px">
+      <h3 style="margin:0 0 8px">${esc(u.name)} ${u.triggers?.length ? `<span class="pill" style="background:var(--accent-soft);color:var(--accent-dark)">Codewort: ${esc(u.triggers.join(', '))}</span>` : ''}</h3>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Paket / Kurs</th><th>Typ</th><th>Standardpreis</th><th>Aktiver Preis (${esc(p.currency)})</th><th>Gruppenlink</th></tr></thead>
+        <tbody>${u.packages.map((pkg) => `
+          <tr>
+            <td>${esc(pkg.name)}</td>
+            <td>${pkg.isTrial ? '<span class="pill" style="background:var(--accent-soft);color:var(--accent-dark)">Probestunde</span>' : pkg.creditsTrial ? '<span class="pill green">Komplett (rechnet Probe an)</span>' : 'Paket'}</td>
+            <td>${euro(pkg.basePrice, p.currency)}</td>
+            <td>${p.editable
+              ? `<input type="number" step="0.01" min="0.01" class="pricing-input" data-pkg="${esc(pkg.id)}" value="${esc(pkg.effectivePrice)}">`
+              : `<b>${euro(pkg.effectivePrice, p.currency)}</b>`}</td>
+            <td>${pkg.hasLink ? '<span class="pill green">eingetragen</span>' : '<span class="muted">–</span>'}</td>
+          </tr>`).join('')}</tbody>
+      </table></div>
+    </div>`).join('') + (p.editable
+      ? '<div class="row"><button class="primary" id="savePrices">Preise speichern</button><button type="button" id="resetPrices">Auf Standardpreise zurücksetzen</button></div>'
+      : '<p class="muted" style="font-size:13px">Preise sind im Test-/Trial-Modus schreibgeschützt (Testpreise aus config/payment.json aktiv).</p>');
+
+  document.getElementById('savePrices')?.addEventListener('click', async () => {
+    const prices = {};
+    box.querySelectorAll('.pricing-input').forEach((inp) => { prices[inp.dataset.pkg] = Number(inp.value); });
+    try {
+      await api('/api/pricing', { method: 'POST', body: JSON.stringify({ prices }) });
+      ui.toast('Preise gespeichert – gelten sofort für neue Buchungen.', 'ok');
+      await loadPricing();
+    } catch (e) { ui.toast(e.message, 'err', 7000); }
+  });
+  document.getElementById('resetPrices')?.addEventListener('click', async () => {
+    if (!(await ui.confirm('Alle Preis-Anpassungen auf die Standardpreise aus config/catalog.json zurücksetzen?'))) return;
+    try {
+      await api('/api/settings', { method: 'POST', body: JSON.stringify({ pricingOverrides: {} }) });
+      ui.toast('Standardpreise wiederhergestellt.', 'ok');
+      await loadPricing();
+    } catch (e) { ui.toast(e.message, 'err', 7000); }
+  });
 }
 
 async function load() {
@@ -113,8 +156,8 @@ async function load() {
     <dl class="kv">
       <dt>Konto (sehen die Kunden)</dt><dd>${esc(d.account.recipient)} · ${esc(d.account.account)}${d.account.bankName ? ' · ' + esc(d.account.bankName) : ''}</dd>
       ${acc.length > 1 ? `<dt>Ebenfalls akzeptiert</dt><dd>${acc.slice(1).map((a) => `${esc(a.recipient)} · ${esc(a.account)}${a.bankName ? ' · ' + esc(a.bankName) : ''}`).join('<br>')}</dd>` : ''}
-      ${d.prices.map((p) => `<dt>${esc(p.name)}</dt><dd>${euro(p.price, d.currency)} ${p.hasLink ? '' : '<span class="pill yellow">kein Gruppenlink</span>'}</dd>`).join('')}
     </dl>`;
+  await loadPricing();
 }
 
 document.getElementById('saveAlerts').onclick = () =>
@@ -125,7 +168,6 @@ document.getElementById('saveAlerts').onclick = () =>
   }, 'Benachrichtigungen gespeichert.').then((j) => {
     document.getElementById('adminNumbers').value = j.settings.adminNumbers.map((n) => '+' + n).join(', ');
   }).catch(() => {});
-
 
 // ---------- Probetermin / Zoom ----------
 async function loadZoom() {
@@ -138,7 +180,6 @@ async function loadZoom() {
     box.textContent = 'Noch kein Termin hinterlegt – es wird nichts verschickt.';
     return;
   }
-  // Always in the business's time zone — the person looking may be sitting elsewhere.
   const opens = new Date(z.opensAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short', timeZone: z.timeZone });
   const starts = new Date(z.startsAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short', timeZone: z.timeZone });
   const rows = z.recipients.map((r) => `<tr><td>${esc(r.name || '')}</td><td>${esc(r.phone || '')}</td><td>${r.sent ? '<span class="pill green">gesendet</span>' : '<span class="pill yellow">wartet</span>'}</td></tr>`).join('');
@@ -158,7 +199,7 @@ document.getElementById('saveZoom').onclick = async () => {
       zoomLink: document.getElementById('zoomLink').value.trim(),
     }, 'Termin gespeichert.');
     await loadZoom();
-  } catch (e) { /* save() already reported it */ }
+  } catch (e) {}
 };
 
 document.getElementById('sendZoomNow').onclick = async () => {

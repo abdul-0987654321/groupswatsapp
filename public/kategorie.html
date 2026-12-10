@@ -10,9 +10,9 @@
 <body>
 <div id="nav"></div>
 <main>
-  <p style="margin:0 0 8px"><a href="/">← Zurück zur Übersicht</a></p>
+  <p style="margin:0 0 8px"><a id="backLink" href="/">← Zurück zur Übersicht</a></p>
   <h1 id="title">Lade…</h1>
-  <p class="lead">Alle Zahlungen für dieses Coaching. Klicke auf eine Zeile, um Screenshot, erkannte Daten und Chat zu sehen.</p>
+  <p class="lead">Alle Zahlungen für dieses Paket. Klicke auf eine Zeile, um Screenshot, erkannte Daten, Teilnehmer-Saldo und Chat zu sehen.</p>
   <div id="err"></div>
   <div class="grid" id="kpis"></div>
   <div class="card" style="margin-top:18px">
@@ -20,7 +20,7 @@
       <h2 style="margin:0">Zahlungen</h2>
       <a class="btn" id="csv" href="#">⬇ Als Excel/CSV herunterladen</a>
     </div>
-    <p class="muted" style="margin-top:0">Ampel: <span class="pill green"><span class="dot green"></span>bestätigt</span> <span class="pill yellow"><span class="dot yellow"></span>in Prüfung</span> <span class="pill red"><span class="dot red"></span>abgelehnt</span></p>
+    <p class="muted" style="margin-top:0">Ampel: <span class="pill green"><span class="dot green"></span>bestätigt</span> <span class="pill yellow"><span class="dot yellow"></span>Teilzahlung / in Prüfung</span> <span class="pill red"><span class="dot red"></span>abgelehnt</span></p>
     <div id="table"></div>
   </div>
 </main>
@@ -35,13 +35,18 @@ async function load() {
   document.title = d.category.name + ' – Coaching-Dashboard';
   document.querySelector('.topbar .title').textContent = d.category.name;
   document.getElementById('title').textContent = `${d.category.name} · ${euro(d.category.price)}`;
+  if (d.category.universityId) {
+    const back = document.getElementById('backLink');
+    back.href = `/uni/${encodeURIComponent(d.category.universityId)}`;
+    back.textContent = `← Zurück zu ${d.category.universityName || d.category.universityId}`;
+  }
   const k = d.kpis;
   document.getElementById('kpis').innerHTML = [
     ['Mitglieder', k.members], ['Umsatz gesamt', euro(k.revenue)], ['Umsatz diesen Monat', euro(k.revenueMonth)], ['Offene Prüfungen', k.openReviews],
   ].map(([l, v]) => `<div class="card kpi"><div class="label">${l}</div><div class="value">${v}</div></div>`).join('')
     + (d.category.linkConfigured ? '' : d.category.linkIntentionallyNone
         ? '<div class="banner" style="grid-column:1/-1;margin:0">Dieses Paket wird bewusst ohne Gruppenlink verkauft – der Zugang wird per PN geschickt.</div>'
-        : '<div class="banner warn" style="grid-column:1/-1;margin:0">Für dieses Coaching ist noch kein Gruppenlink in config/coachings.json eingetragen.</div>');
+        : '<div class="banner warn" style="grid-column:1/-1;margin:0">Für dieses Coaching ist noch kein Gruppenlink in config/catalog.json eingetragen.</div>');
   const search = document.querySelector('#table input')?.value || '';
   renderPaymentTable(document.getElementById('table'), d.rows, { onChange: () => { load(); window.refreshSummary?.(); } });
   const input = document.querySelector('#table input'); input.value = search; input.dispatchEvent(new Event('input'));

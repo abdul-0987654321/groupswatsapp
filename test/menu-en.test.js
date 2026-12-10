@@ -76,13 +76,24 @@ test('English: the trigger and the package keywords work the same', async () => 
   assert.deepStrictEqual(await h.say(h.textMsg(jid, 'trial')), [askEn('1')]);
 });
 
-test('English: a wrong amount still goes to review, in English', async () => {
-  const h = await englishHarness(goodReceipt(5)); // 5 € for the 100 € package
+test('English: a flagged/wrong receipt still goes to review, in English', async () => {
+  const h = await englishHarness(goodReceipt(150)); // overpayment for the 100 € package
   const jid = h.phoneJid(4);
   await h.say(h.textMsg(jid, '812'));
   await h.say(h.textMsg(jid, '2'));
   const out = await h.say(h.imageMsg(jid, await img(4)));
   assert.deepStrictEqual(out, ['Thank you! Your payment is being checked. You will hear from us shortly.']);
+  assert.strictEqual(h.payments.latestVerified(jid), null);
+});
+
+test('English: partial payment notifies remaining balance in English', async () => {
+  const h = await englishHarness(goodReceipt(5)); // 5 € partial toward 100 € package
+  const jid = h.phoneJid(41);
+  await h.say(h.textMsg(jid, '812'));
+  await h.say(h.textMsg(jid, '2'));
+  const out = await h.say(h.imageMsg(jid, await img(41)));
+  assert.match(out[0], /Partial payment of 5 € received/);
+  assert.match(out[0], /Remaining balance: 95 €/);
   assert.strictEqual(h.payments.latestVerified(jid), null);
 });
 

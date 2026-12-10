@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 
 async function fresh() {
-  for (const k of Object.keys(require.cache)) if (k.includes('/src/')) delete require.cache[k];
+  for (const k of Object.keys(require.cache)) if (/[\\/]src[\\/]/.test(k)) delete require.cache[k];
   process.env.DASHBOARD_PASSWORD = 'start-pass';
   const db = require('../src/storage/db');
   await db.init(require('../src/storage/backend-memory').createMemoryBackend());

@@ -2,7 +2,7 @@
 /**
  * All texts the bot sends, in German (default) and English. The language is chosen in the
  * dashboard (WhatsApp page → "Bot-Sprache"). Prices, bank details and links are filled in by
- * code from config — AI never writes any of these.
+ * code from central config — AI never writes any of these.
  */
 
 const { BANK, CURRENCY } = require('./config');
@@ -10,27 +10,28 @@ const settings = require('./settings');
 const { formatMoney } = require('./money');
 
 const price = (c) => formatMoney(c.price, CURRENCY);
-// Account line: IBAN for the live account, account number (+ bank) for e.g. a Pakistani test account
+const money = (n) => formatMoney(n, CURRENCY);
+
+// Account line: IBAN for the live account, account number (+ bank) for e.g. a test account
 const accountLines = (lang) =>
   BANK.accountType === 'iban'
     ? `IBAN: ${BANK.account}\n`
     : `${lang === 'de' ? 'Kontonummer' : 'Account number'}: ${BANK.account}\n` + (BANK.bankName ? `Bank: ${BANK.bankName}\n` : '');
 
-/** "1. Probestunde – 5 €" plus an optional note line. Prices always come from config. */
+/** "1. Probestunde – 5 €" plus an optional note line. Prices always come from central config. */
 const menuOptions = (menu, lang) =>
   menu.options
     .map((o, i) => `${i + 1}. ${o.label[lang]} – ${price(o.coaching)}` + (o.note?.[lang] ? `\n   (${o.note[lang]})` : ''))
     .join('\n');
 
-/**
- * A package may override the menu's wording; otherwise the menu's own text is used.
- *
- * Placeholders are filled from config, never typed into menus.json: {recipient}, {iban},
- * {bic}, {bank}, {paket} (the menu number), {preis}. Bank details in particular MUST come
- * from config/payment.json — the same values verify.js checks the receipt against. A hand-
- * typed IBAN in the message would be shown to customers while payments were verified against
- * a different one, and every single transfer would fail as "Empfänger-IBAN stimmt nicht".
- */
+const fillVars = (raw, vars) => String(raw || '').replace(/\{(\w+)\}/g, (m, k) => (k in vars ? vars[k] : m));
+
+const menuVars = (menu) => ({
+  count: String(menu.options.length),
+  referencePrefix: menu.referencePrefix || menu.shortName || menu.name || '',
+  university: menu.name || '',
+});
+
 const packageText = (entry, lang, key, extra = {}) => {
   const raw = entry.option.texts[lang]?.[key] || entry.menu.texts[lang]?.[key] || '';
   const vars = {
@@ -42,24 +43,49 @@ const packageText = (entry, lang, key, extra = {}) => {
     paket: String(entry.option.number),
     preis: price(entry.option.coaching),
     price: price(entry.option.coaching),
+    ...menuVars(entry.menu),
     ...extra,
   };
-  return String(raw).replace(/\{(\w+)\}/g, (m, k) => (k in vars ? vars[k] : m));
+  return fillVars(raw, vars);
 };
+
+function balanceNote(bal, lang) {
+  if (!bal || bal.totalPaid <= 0 || bal.remainingAmount <= 0) return '';
+  if (lang === 'en') {
+    if (bal.trialCredited > 0 && bal.directPaid === 0) {
+      return `\n\nNote: Your previously paid trial session (${money(bal.trialCredited)}) has been credited toward the package price (${money(bal.packagePrice)}). Remaining amount to transfer: ${money(bal.remainingAmount)}.`;
+    }
+    return `\n\nNote: Paid so far: ${money(bal.totalPaid)} of ${money(bal.packagePrice)}${bal.trialCredited > 0 ? ` (incl. ${money(bal.trialCredited)} trial credit)` : ''}. Remaining balance: ${money(bal.remainingAmount)}.`;
+  }
+  if (bal.trialCredited > 0 && bal.directPaid === 0) {
+    return `\n\nHinweis: Deine bereits bezahlte Probestunde (${money(bal.trialCredited)}) wurde auf den Paketpreis (${money(bal.packagePrice)}) angerechnet. Noch zu überweisender Restbetrag: ${money(bal.remainingAmount)}.`;
+  }
+  return `\n\nHinweis: Bisher bezahlt: ${money(bal.totalPaid)} von ${money(bal.packagePrice)}${bal.trialCredited > 0 ? ` (inkl. ${money(bal.trialCredited)} Probetermin-Anrechnung)` : ''}. Noch offener Restbetrag: ${money(bal.remainingAmount)}.`;
+}
 
 const TEXTS = {
   de: {
     welcome: () => 'Willkommen! Für welches Coaching interessierst du dich?',
     askCoaching: () => 'Für welches Coaching interessierst du dich?',
-    price: (c) =>
-      `Das ${c.name} kostet ${price(c)}. Bitte überweise an:\n` +
-      `Empfänger: ${BANK.recipient}\n` +
-      accountLines('de') +
-      `Verwendungszweck: Dein Name + ${c.name}\n` +
-      `Schick mir danach einen Screenshot deiner Überweisung.`,
-    remindScreenshot: (c) =>
-      `Du hast das ${c.name} gewählt (${price(c)}). Bitte schick mir einen Screenshot deiner Überweisung (als Bild oder PDF), damit ich die Zahlung prüfen kann.\n` +
-      'Möchtest du ein anderes Coaching? Schreib mir einfach, welches.',
+    price: (c, bal = null) => {
+      const due = bal && bal.totalPaid > 0 ? bal.remainingAmount : c.price;
+      return (
+        `Das ${c.name} kostet ${money(c.price)}.${bal && bal.totalPaid > 0 ? ` Noch offen: ${money(due)}.` : ''} Bitte überweise an:\n` +
+        `Empfänger: ${BANK.recipient}\n` +
+        accountLines('de') +
+        `Verwendungszweck: Dein Name + ${c.name}\n` +
+        `Schick mir danach einen Screenshot deiner Überweisung.` +
+        balanceNote(bal, 'de')
+      );
+    },
+    remindScreenshot: (c, bal = null) => {
+      const due = bal && bal.totalPaid > 0 ? bal.remainingAmount : c.price;
+      const amountInfo = bal && bal.totalPaid > 0 ? `noch ${money(due)} offen von ${money(c.price)}` : price(c);
+      return (
+        `Du hast das ${c.name} gewählt (${amountInfo}). Bitte schick mir einen Screenshot deiner Überweisung (als Bild oder PDF), damit ich die Zahlung prüfen kann.\n` +
+        'Möchtest du ein anderes Coaching? Schreib mir einfach, welches.'
+      );
+    },
     changeCoaching: () => 'Kein Problem! Für welches Coaching interessierst du dich?',
     confirmCoaching: (c) => `Meinst du das ${c.name}? Antworte bitte mit Ja oder Nein.`,
     afterNo: () => 'Alles klar! Für welches Coaching interessierst du dich dann?',
@@ -73,29 +99,51 @@ const TEXTS = {
     alreadyVerified: (c) =>
       `Du bist bereits für das ${c.name} freigeschaltet ✅ Hier ist dein Link zur Coaching-Gruppe: ${c.groupLink}\n` +
       'Möchtest du ein weiteres Coaching? Schreib mir einfach, welches.',
+    partialPayment: (c, bal, paidNow) => {
+      const creditPart = bal.trialCredited > 0 ? ` (inkl. ${money(bal.trialCredited)} Probetermin-Anrechnung)` : '';
+      return (
+        `Teilzahlung über ${money(paidNow)} erhalten ✅\n` +
+        `Paket: ${c.name} (${money(bal.packagePrice)})\n` +
+        `Bisher bezahlt: ${money(bal.totalPaid)}${creditPart}\n` +
+        `Noch offen: ${money(bal.remainingAmount)}\n\n` +
+        `Bitte überweise den Restbetrag von ${money(bal.remainingAmount)} an dasselbe Konto und schick mir dann den nächsten Zahlungsbeleg.`
+      );
+    },
     inReview: () => 'Danke! Deine Zahlung wird kurz geprüft. Du bekommst gleich Bescheid.',
     stillInReview: () => 'Deine Zahlung wird gerade noch geprüft. Du bekommst gleich Bescheid.',
     rejected: () => 'Leider konnten wir deine Zahlung nicht bestätigen. Bitte schick uns einen gültigen Überweisungsbeleg.',
     imageUnreadable: () => 'Ich konnte die Datei leider nicht öffnen. Bitte schick den Screenshot noch einmal.',
-    // Package menus (config/menus.json): wording comes from the config file, the numbered list and prices from code.
-    packageMenu: (menu) => `${menu.texts.de.intro}\n\n${menuOptions(menu, 'de')}`,
-    packageMenuRetry: (menu) => `${menu.texts.de.retry || menu.texts.de.intro}\n\n${menuOptions(menu, 'de')}`,
-    packageRequestReceipt: (entry) => packageText(entry, 'de', 'requestReceipt'),
+    // Package menus (config/catalog.json): wording comes from config, numbered list and prices from code.
+    packageMenu: (menu) => `${fillVars(menu.texts.de.intro, menuVars(menu))}\n\n${menuOptions(menu, 'de')}`,
+    packageMenuRetry: (menu) => `${fillVars(menu.texts.de.retry || menu.texts.de.intro, menuVars(menu))}\n\n${menuOptions(menu, 'de')}`,
+    packageRequestReceipt: (entry, bal = null) =>
+      packageText(entry, 'de', 'requestReceipt', bal && bal.totalPaid > 0 ? { preis: money(bal.remainingAmount), price: money(bal.remainingAmount) } : {}) +
+      balanceNote(bal, 'de'),
     packageVerified: (entry, c) => `${packageText(entry, 'de', 'verified')}${c.groupLink ? `\n\n${c.groupLink}` : ''}`,
     packageReminder: (entry, extra) => packageText(entry, 'de', 'reminder', extra),
   },
   en: {
     welcome: () => 'Welcome! Which coaching are you interested in?',
     askCoaching: () => 'Which coaching are you interested in?',
-    price: (c) =>
-      `The ${c.name} costs ${price(c)}. Please transfer to:\n` +
-      `Recipient: ${BANK.recipient}\n` +
-      accountLines('en') +
-      `Reference: Your name + ${c.name}\n` +
-      `Then send me a screenshot of your transfer.`,
-    remindScreenshot: (c) =>
-      `You chose the ${c.name} (${price(c)}). Please send me a screenshot of your transfer (as an image or PDF) so I can check the payment.\n` +
-      'Would you like a different coaching? Just tell me which one.',
+    price: (c, bal = null) => {
+      const due = bal && bal.totalPaid > 0 ? bal.remainingAmount : c.price;
+      return (
+        `The ${c.name} costs ${money(c.price)}.${bal && bal.totalPaid > 0 ? ` Remaining: ${money(due)}.` : ''} Please transfer to:\n` +
+        `Recipient: ${BANK.recipient}\n` +
+        accountLines('en') +
+        `Reference: Your name + ${c.name}\n` +
+        `Then send me a screenshot of your transfer.` +
+        balanceNote(bal, 'en')
+      );
+    },
+    remindScreenshot: (c, bal = null) => {
+      const due = bal && bal.totalPaid > 0 ? bal.remainingAmount : c.price;
+      const amountInfo = bal && bal.totalPaid > 0 ? `${money(due)} remaining of ${money(c.price)}` : price(c);
+      return (
+        `You chose the ${c.name} (${amountInfo}). Please send me a screenshot of your transfer (as an image or PDF) so I can check the payment.\n` +
+        'Would you like a different coaching? Just tell me which one.'
+      );
+    },
     changeCoaching: () => 'No problem! Which coaching are you interested in?',
     confirmCoaching: (c) => `Do you mean the ${c.name}? Please answer Yes or No.`,
     afterNo: () => 'Alright! Which coaching are you interested in then?',
@@ -109,13 +157,25 @@ const TEXTS = {
     alreadyVerified: (c) =>
       `You are already unlocked for the ${c.name} ✅ Here is your link to the coaching group: ${c.groupLink}\n` +
       'Would you like another coaching? Just tell me which one.',
+    partialPayment: (c, bal, paidNow) => {
+      const creditPart = bal.trialCredited > 0 ? ` (incl. ${money(bal.trialCredited)} trial credit)` : '';
+      return (
+        `Partial payment of ${money(paidNow)} received ✅\n` +
+        `Package: ${c.name} (${money(bal.packagePrice)})\n` +
+        `Paid so far: ${money(bal.totalPaid)}${creditPart}\n` +
+        `Remaining balance: ${money(bal.remainingAmount)}\n\n` +
+        `Please transfer the remaining ${money(bal.remainingAmount)} to the same account and send me the next receipt.`
+      );
+    },
     inReview: () => 'Thank you! Your payment is being checked. You will hear from us shortly.',
     stillInReview: () => 'Your payment is still being checked. You will hear from us shortly.',
     rejected: () => 'Unfortunately we could not confirm your payment. Please send us a valid transfer receipt.',
     imageUnreadable: () => 'Sorry, I could not open the file. Please send the screenshot again.',
-    packageMenu: (menu) => `${menu.texts.en.intro}\n\n${menuOptions(menu, 'en')}`,
-    packageMenuRetry: (menu) => `${menu.texts.en.retry || menu.texts.en.intro}\n\n${menuOptions(menu, 'en')}`,
-    packageRequestReceipt: (entry) => packageText(entry, 'en', 'requestReceipt'),
+    packageMenu: (menu) => `${fillVars(menu.texts.en.intro, menuVars(menu))}\n\n${menuOptions(menu, 'en')}`,
+    packageMenuRetry: (menu) => `${fillVars(menu.texts.en.retry || menu.texts.en.intro, menuVars(menu))}\n\n${menuOptions(menu, 'en')}`,
+    packageRequestReceipt: (entry, bal = null) =>
+      packageText(entry, 'en', 'requestReceipt', bal && bal.totalPaid > 0 ? { preis: money(bal.remainingAmount), price: money(bal.remainingAmount) } : {}) +
+      balanceNote(bal, 'en'),
     packageVerified: (entry, c) => `${packageText(entry, 'en', 'verified')}${c.groupLink ? `\n\n${c.groupLink}` : ''}`,
     packageReminder: (entry, extra) => packageText(entry, 'en', 'reminder', extra),
   },

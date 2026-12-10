@@ -56,6 +56,7 @@ function getOrCreate(msg) {
     db.remove('customers', oldJid);
     c = { ...c, jid: pnJid, phone: phoneFromJid(pnJid) };
     for (const p of db.all('payments')) if (p.jid === oldJid) db.put('payments', { ...p, jid: pnJid, phone: c.phone });
+    require('./participants').rekeyJid(oldJid, pnJid, c.phone);
   }
   if (!c) {
     const jid = pnJid || replyJid;
@@ -68,6 +69,7 @@ function getOrCreate(msg) {
       pushName: null,
       replyJid,
       stage: STAGES.NEW,
+      universityId: null,
       coachingId: null,
       createdAt: now(),
       updatedAt: now(),
@@ -147,8 +149,9 @@ function deleteCustomer(jid) {
   let pays = 0;
   for (const m of db.all('chat')) if (ids.has(m.jid)) { db.remove('chat', m.id); chat++; }
   for (const p of db.all('payments')) if (ids.has(p.jid)) { db.remove('payments', p.id); pays++; }
+  const participantsRemoved = require('./participants').removeByJid(jid);
   if (c) db.remove('customers', c.jid);
-  return { customer: Boolean(c), chat, payments: pays };
+  return { customer: Boolean(c), chat, payments: pays, participants: participantsRemoved };
 }
 
 module.exports = { deleteCustomer, STAGES, identify, getOrCreate, save, get, all, displayName, logChat, updateChat, chatHistory, phoneFromJid };

@@ -1,12 +1,15 @@
 'use strict';
 /**
- * Dashboard API + pages. Generic "categories" (today: coachings; tomorrow maybe universities):
- * every category comes from config/coachings.json and gets a tile + detail page.
+ * Dashboard API + pages:
+ * - Overall Summary (/) aggregates across all configured universities without mixing their data.
+ * - Dynamic per-university tabs (/uni/:id) isolate participants, balances, and revenue strictly per university.
+ * - Central pricing endpoint (/api/pricing) lets admins view/update prices per university & package.
  */
 
 const path = require('path');
-const { coachings, getCoaching, getMenuEntry, CURRENCY, MODE, TIMEZONE } = require('./config');
+const { coachings, universities, getCoaching, getUniversity, getMenuEntry, CURRENCY, MODE, TIMEZONE } = require('./config');
 const payments = require('./payments');
+const participants = require('./participants');
 const customers = require('./customers');
 const conversation = require('./conversation');
 const db = require('./storage/db');
@@ -15,53 +18,141 @@ const settings = require('./settings');
 
 const CATEGORY_LABEL = process.env.CATEGORY_LABEL || 'Coaching';
 const { STATUS } = payments;
+const { round, effectivePaidOf, isConfirmedMoney, universityOfPayment } = participants;
 
 const STATUS_INFO = {
   VERIFIED: { color: 'green', label: 'bestätigt' },
+  PARTIAL: { color: 'yellow', label: 'Teilzahlung' },
   NEEDS_REVIEW: { color: 'yellow', label: 'in Prüfung' },
   REJECTED: { color: 'red', label: 'abgelehnt' },
   SUPERSEDED: { color: 'grey', label: 'ersetzt' },
 };
 
-const paidAmount = (p) => (typeof p.amount === 'number' ? p.amount : p.expectedAmount || 0);
+const PARTICIPANT_STATUS_INFO = {
+  PAID: { color: 'green', label: 'Bezahlt' },
+  PARTIAL: { color: 'yellow', label: 'Offen / Teilzahlung' },
+  OPEN: { color: 'red', label: 'Offen' },
+};
+
 const monthOf = (p) => (p.paymentDate || berlinDate(new Date(p.receivedAt))).slice(0, 7);
 
-/**
- * Whether a coaching sends a group link, and whether a missing one is a problem.
- * A package sold through a menu may deliberately have no link (the Probestunde gets its
- * Zoom link by DM instead), so the dashboard must not flag that as a misconfiguration.
- */
 function linkState(c) {
   const linkConfigured = Boolean(c.groupLink);
   return { linkConfigured, linkIntentionallyNone: !linkConfigured && Boolean(getMenuEntry(c.id)) };
 }
 
 function categoryStats(list, id) {
+  const c = getCoaching(id);
   const ps = list.filter((p) => p.coachingId === id);
-  const verified = ps.filter((p) => p.status === STATUS.VERIFIED);
+  const confirmed = ps.filter(isConfirmedMoney);
   const thisMonth = berlinDate(new Date()).slice(0, 7);
+  const uniParticipants = c ? participants.forUniversity(c.universityId) : [];
+  const members = uniParticipants.filter((pt) => (pt.ownedPackages || []).includes(id)).length;
   return {
-    members: new Set(verified.map((p) => p.jid)).size,
-    revenue: round(verified.reduce((s, p) => s + paidAmount(p), 0)),
-    revenueMonth: round(verified.filter((p) => monthOf(p) === thisMonth).reduce((s, p) => s + paidAmount(p), 0)),
+    members,
+    revenue: round(confirmed.reduce((s, p) => s + effectivePaidOf(p), 0)),
+    revenueMonth: round(confirmed.filter((p) => monthOf(p) === thisMonth).reduce((s, p) => s + effectivePaidOf(p), 0)),
     openReviews: ps.filter((p) => p.status === STATUS.NEEDS_REVIEW).length,
+    partialCount: ps.filter((p) => p.status === STATUS.PARTIAL).length,
     rejected: ps.filter((p) => p.status === STATUS.REJECTED).length,
   };
 }
-const round = (n) => Math.round(n * 100) / 100;
+
+/** Computes strictly isolated metrics for ONE university. */
+function universityStats(universityId) {
+  const uni = getUniversity(universityId);
+  const uniPayments = payments.forUniversity(universityId);
+  const confirmed = uniPayments.filter(isConfirmedMoney);
+  const thisMonth = berlinDate(new Date()).slice(0, 7);
+  const uniParticipants = participants.forUniversity(universityId);
+
+  const paidParticipants = uniParticipants.filter((pt) => pt.paymentStatus === 'PAID').length;
+  const partialParticipants = uniParticipants.filter((pt) => pt.paymentStatus === 'PARTIAL').length;
+  const openParticipants = uniParticipants.filter((pt) => pt.paymentStatus === 'OPEN').length;
+  const openPartialParticipants = partialParticipants + openParticipants;
+  const openAmount = round(uniParticipants.reduce((s, pt) => s + (pt.remainingAmount || 0), 0));
+
+  const packages = (uni?.packages || []).map((c) => ({
+    id: c.id,
+    name: c.name,
+    templateKey: c.templateKey,
+    price: c.price,
+    basePrice: c._basePrice,
+    isTrial: c.isTrial,
+    creditsTrial: c.creditsTrial,
+    ...linkState(c),
+    ...categoryStats(uniPayments, c.id),
+  }));
+
+  return {
+    totalParticipants: uniParticipants.length,
+    paidParticipants,
+    partialParticipants,
+    openParticipants,
+    openPartialParticipants,
+    members: paidParticipants,
+    revenue: round(confirmed.reduce((s, p) => s + effectivePaidOf(p), 0)),
+    revenueMonth: round(confirmed.filter((p) => monthOf(p) === thisMonth).reduce((s, p) => s + effectivePaidOf(p), 0)),
+    openAmount,
+    openReviews: uniPayments.filter((p) => p.status === STATUS.NEEDS_REVIEW).length,
+    packages,
+  };
+}
+
+function participantRow(pt) {
+  const uniPayments = payments.forCustomer(pt.jid, pt.universityId);
+  const latestPayment = uniPayments.find((p) => p.status !== STATUS.SUPERSEDED) || uniPayments[0] || null;
+  const st = PARTICIPANT_STATUS_INFO[pt.paymentStatus] || PARTICIPANT_STATUS_INFO.OPEN;
+  return {
+    key: pt.key,
+    id: pt.id,
+    customerId: pt.customerId || '',
+    universityId: pt.universityId,
+    universityName: getUniversity(pt.universityId)?.name || pt.universityId,
+    jid: pt.jid,
+    name: pt.name || pt.pushName || pt.phone || pt.jid,
+    phone: pt.phone || '',
+    coachingId: pt.coachingId,
+    packageName: pt.packageName || getCoaching(pt.coachingId)?.name || pt.coachingId,
+    packagePrice: pt.packagePrice,
+    trialCredited: pt.trialCredited || 0,
+    directPaid: pt.directPaid || 0,
+    totalPaid: pt.totalPaid || 0,
+    totalUniversityPaid: pt.totalUniversityPaid ?? pt.totalPaid ?? 0,
+    remainingAmount: pt.remainingAmount || 0,
+    paymentStatus: pt.paymentStatus,
+    statusColor: st.color,
+    statusLabel: st.label,
+    transferCount: pt.transferCount || 0,
+    pendingReviewAmount: pt.pendingReviewAmount || 0,
+    ownedPackages: pt.ownedPackages || [],
+    latestPaymentId: latestPayment?.id || null,
+    updatedAt: pt.updatedAt,
+  };
+}
 
 function row(p) {
   const c = customers.get(p.jid);
+  const uniId = universityOfPayment(p);
+  const uni = getUniversity(uniId);
   return {
     id: p.id,
     customerId: p.customerId || c?.id || '',
+    universityId: uniId,
+    universityName: uni?.name || p.universityName || uniId,
     name: p.name || customers.displayName(c),
     whatsappName: c?.pushName || '',
     phone: p.phone || c?.phone || '',
     coachingId: p.coachingId,
     coachingName: getCoaching(p.coachingId)?.name || p.coachingName || p.coachingId,
     amount: p.amount,
+    confirmedAmount: p.confirmedAmount ?? null,
     expectedAmount: p.expectedAmount,
+    packagePrice: p.packagePrice ?? getCoaching(p.coachingId)?.price ?? p.expectedAmount,
+    trialCreditApplied: p.trialCreditApplied || 0,
+    remainingAfter: p.remainingAfter ?? null,
+    totalPaidAfter: p.totalPaidAfter ?? null,
+    paymentStatusAfter: p.paymentStatusAfter || null,
     currency: p.expectedCurrency || 'EUR',
     paymentDate: p.paymentDate,
     receivedAt: p.receivedAt,
@@ -78,7 +169,7 @@ function csvEscape(v) {
   return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
-const fileCache = new Map(); // small in-memory cache for screenshots fetched from Drive
+const fileCache = new Map();
 async function getScreenshot(fileId) {
   if (fileCache.has(fileId)) return fileCache.get(fileId);
   const f = await db.getFile(fileId);
@@ -90,11 +181,11 @@ async function getScreenshot(fileId) {
 function mount(app) {
   const page = (file) => (req, res) => res.sendFile(path.join(__dirname, '..', 'public', file));
   app.get('/', page('index.html'));
+  app.get('/uni/:id', page('index.html'));
   app.get('/kategorie/:id', page('kategorie.html'));
   app.get('/pruefungen', page('pruefungen.html'));
   app.get('/chats', page('chats.html'));
 
-  // State-changing API calls must be JSON (blocks cross-site form posts).
   app.use('/api', (req, res, next) => {
     if (req.method === 'POST' && !req.is('application/json')) return res.status(415).json({ ok: false, error: 'JSON erwartet' });
     next();
@@ -108,10 +199,6 @@ function mount(app) {
     }
   };
 
-  /**
-   * The next Probestunde meeting: when it is, who still needs the Zoom link, and whether
-   * the automatic send (one hour before) has already happened.
-   */
   app.get('/api/zoom', wrap(() => {
     const zoom = require('./zoom-reminder');
     const mtg = zoom.meeting();
@@ -123,7 +210,7 @@ function mount(app) {
       .map((p) => [p.jid, p])).values()];
     return {
       ok: true,
-      timeZone: TIMEZONE, // times must be shown in the business's zone, not the viewer's
+      timeZone: TIMEZONE,
       link: settings.get('zoomLink'),
       meetingAt: settings.get('zoomMeetingAt'),
       opensAt: mtg ? mtg.opensAt.toISOString() : null,
@@ -134,32 +221,133 @@ function mount(app) {
     };
   }));
 
-  /** "Jetzt senden" — sends the link immediately, skipping the one-hour window. */
   app.post('/api/zoom/send-now', wrap(async () => {
-    if (!bot.isConnected()) throw new Error('WhatsApp ist nicht verbunden.');
+    if (!botIsConnected()) throw new Error('WhatsApp ist nicht verbunden.');
     return { ok: true, ...(await require('./zoom-reminder').run({ force: true })) };
   }));
 
+  function botIsConnected() {
+    return require('./bot').isConnected();
+  }
+
+  /** Aggregated Overall Summary across all configured universities (zero cross-uni mixing). */
   app.get('/api/overview', wrap(() => {
+    const uniSummaries = universities.map((u) => {
+      const stats = universityStats(u.id);
+      return {
+        id: u.id,
+        name: u.name,
+        shortName: u.shortName,
+        triggers: u.triggers,
+        keywords: u.keywords,
+        referencePrefix: u.referencePrefix,
+        ...stats,
+      };
+    });
+    const sum = (k) => round(uniSummaries.reduce((s, u) => s + (u[k] || 0), 0));
     const list = payments.all();
-    const categories = coachings.map((c) => ({ id: c.id, name: c.name, price: c.price, ...linkState(c), ...categoryStats(list, c.id) }));
-    const sum = (k) => round(categories.reduce((s, c) => s + c[k], 0));
+    const categories = coachings.map((c) => ({
+      id: c.id,
+      name: c.name,
+      universityId: c.universityId,
+      universityName: c.universityName,
+      price: c.price,
+      ...linkState(c),
+      ...categoryStats(list, c.id),
+    }));
     return {
       ok: true,
       categoryLabel: CATEGORY_LABEL,
-      kpis: { members: sum('members'), revenue: sum('revenue'), revenueMonth: sum('revenueMonth'), openReviews: sum('openReviews') },
+      kpis: {
+        universityCount: uniSummaries.length,
+        totalParticipants: sum('totalParticipants'),
+        paidParticipants: sum('paidParticipants'),
+        partialParticipants: sum('partialParticipants'),
+        openParticipants: sum('openParticipants'),
+        openPartialParticipants: sum('openPartialParticipants'),
+        members: sum('paidParticipants'),
+        revenue: sum('revenue'),
+        revenueMonth: sum('revenueMonth'),
+        openAmount: sum('openAmount'),
+        openReviews: sum('openReviews'),
+      },
+      universities: uniSummaries,
       categories,
     };
   }));
 
+  /** Strictly isolated single-university view (participants, balances, packages, payments). */
+  app.get('/api/universities/:id', wrap((req) => {
+    const uni = getUniversity(req.params.id);
+    if (!uni) throw new Error('Universität nicht gefunden');
+    const stats = universityStats(uni.id);
+    const uniParticipants = participants.forUniversity(uni.id).map(participantRow);
+    const uniRows = payments
+      .forUniversity(uni.id)
+      .filter((p) => p.status !== STATUS.SUPERSEDED)
+      .map(row);
+    return {
+      ok: true,
+      university: {
+        id: uni.id,
+        name: uni.name,
+        shortName: uni.shortName,
+        triggers: uni.triggers,
+        keywords: uni.keywords,
+        referencePrefix: uni.referencePrefix,
+        groupLink: uni.groupLink,
+      },
+      kpis: stats,
+      packages: stats.packages,
+      participants: uniParticipants,
+      rows: uniRows,
+    };
+  }));
+
+  /** CSV export strictly for ONE university. */
+  app.get('/api/universities/:id/export.csv', (req, res) => {
+    const uni = getUniversity(req.params.id);
+    if (!uni) return res.status(404).send('Nicht gefunden');
+    const header = [
+      'Teilnehmer-ID', 'Kunden-ID', 'Name', 'Telefon', 'Paket',
+      `Paketpreis (${CURRENCY})`, `Probetermin-Anrechnung (${CURRENCY})`,
+      `Direkt bezahlt (${CURRENCY})`, `Bezahlt gesamt (${CURRENCY})`,
+      `Offen (${CURRENCY})`, 'Zahlungsstatus', 'Überweisungen',
+    ];
+    const fmtNum = (n) => (n == null ? '' : String(n).replace('.', ','));
+    const lines = participants
+      .forUniversity(uni.id)
+      .map(participantRow)
+      .map((pt) =>
+        [
+          pt.id, pt.customerId, pt.name, pt.phone, pt.packageName,
+          fmtNum(pt.packagePrice), fmtNum(pt.trialCredited),
+          fmtNum(pt.directPaid), fmtNum(pt.totalPaid),
+          fmtNum(pt.remainingAmount), pt.statusLabel, pt.transferCount,
+        ].map(csvEscape).join(';')
+      );
+    const file = `${uni.name.replace(/[^A-Za-z0-9]+/g, '_')}_${berlinDate(new Date())}.csv`;
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${file}"`);
+    res.send('﻿' + [header.join(';'), ...lines].join('\r\n'));
+  });
+
   app.get('/api/categories/:id', wrap((req) => {
     const c = getCoaching(req.params.id);
     if (!c) throw new Error(`${CATEGORY_LABEL} nicht gefunden`);
-    const list = payments.all();
+    const list = payments.forUniversity(c.universityId);
     return {
       ok: true,
       categoryLabel: CATEGORY_LABEL,
-      category: { id: c.id, name: c.name, price: c.price, keywords: c.keywords, ...linkState(c) },
+      category: {
+        id: c.id,
+        name: c.name,
+        universityId: c.universityId,
+        universityName: c.universityName,
+        price: c.price,
+        keywords: c.keywords,
+        ...linkState(c),
+      },
       kpis: categoryStats(list, c.id),
       rows: list.filter((p) => p.coachingId === c.id && p.status !== STATUS.SUPERSEDED).map(row),
     };
@@ -168,14 +356,14 @@ function mount(app) {
   app.get('/api/categories/:id/export.csv', (req, res) => {
     const c = getCoaching(req.params.id);
     if (!c) return res.status(404).send('Nicht gefunden');
-    const header = ['Zahlungs-ID', 'Kunden-ID', 'Name', 'Telefon', `Betrag (${CURRENCY})`, `Erwartet (${CURRENCY})`, 'Zahlungsdatum', 'Eingang', 'Status', 'Gründe', 'Link gesendet'];
+    const header = ['Zahlungs-ID', 'Universität', 'Kunden-ID', 'Name', 'Telefon', `Betrag (${CURRENCY})`, `Erwartet (${CURRENCY})`, 'Zahlungsdatum', 'Eingang', 'Status', 'Gründe', 'Link gesendet'];
     const lines = payments
-      .all()
+      .forUniversity(c.universityId)
       .filter((p) => p.coachingId === c.id && p.status !== STATUS.SUPERSEDED)
       .map(row)
       .map((r) =>
         [
-          r.id, r.customerId, r.name, r.phone,
+          r.id, r.universityName, r.customerId, r.name, r.phone,
           r.amount == null ? '' : String(r.amount).replace('.', ','), String(r.expectedAmount ?? '').replace('.', ','),
           r.paymentDate ? r.paymentDate.split('-').reverse().join('.') : '', r.receivedAt ? new Date(r.receivedAt).toLocaleString('de-DE', { timeZone: 'Europe/Berlin' }) : '',
           r.statusLabel, r.reasons.join(' | '), r.linkSent ? 'ja' : 'nein',
@@ -184,23 +372,47 @@ function mount(app) {
     const file = `${c.name.replace(/[^A-Za-z0-9]+/g, '_')}_${berlinDate(new Date())}.csv`;
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="${file}"`);
-    res.send('﻿' + [header.join(';'), ...lines].join('\r\n')); // BOM + ";" so Excel (DE) opens it correctly
+    res.send('﻿' + [header.join(';'), ...lines].join('\r\n'));
   });
 
-  app.get('/api/reviews', wrap(() => ({
-    ok: true,
-    rows: payments.all().filter((p) => p.status === STATUS.NEEDS_REVIEW).sort((a, b) => a.receivedAt.localeCompare(b.receivedAt)).map(row),
-  })));
+  app.get('/api/reviews', wrap((req) => {
+    const uniFilter = req.query.universityId || '';
+    const rows = payments
+      .all()
+      .filter((p) => p.status === STATUS.NEEDS_REVIEW && (!uniFilter || universityOfPayment(p) === uniFilter))
+      .sort((a, b) => a.receivedAt.localeCompare(b.receivedAt))
+      .map(row);
+    return {
+      ok: true,
+      universities: universities.map((u) => ({ id: u.id, name: u.name, shortName: u.shortName })),
+      rows,
+    };
+  }));
 
   app.get('/api/payments/:id', wrap((req) => {
     const p = payments.get(req.params.id);
     if (!p) throw new Error('Zahlung nicht gefunden');
     const c = customers.get(p.jid);
+    const uniId = universityOfPayment(p);
+    const bal = participants.getPackageBalance(uniId, p.jid, p.coachingId);
+    const pt = participants.forUniversity(uniId).find((x) => x.jid === p.jid) || null;
     return {
       ok: true,
-      payment: { ...row(p), extracted: p.extracted, checks: p.checks || [], decidedAt: p.decidedAt, decidedBy: p.decidedBy, duplicateOf: p.duplicateOf, hasScreenshot: Boolean(p.screenshotFileId), mimeType: p.mimeType, supersededBy: p.supersededBy || null },
+      payment: {
+        ...row(p),
+        extracted: p.extracted,
+        checks: p.checks || [],
+        decidedAt: p.decidedAt,
+        decidedBy: p.decidedBy,
+        duplicateOf: p.duplicateOf,
+        hasScreenshot: Boolean(p.screenshotFileId),
+        mimeType: p.mimeType,
+        supersededBy: p.supersededBy || null,
+      },
+      balance: bal,
+      participant: pt ? participantRow(pt) : null,
       customer: c ? { id: c.id, name: customers.displayName(c), pushName: c.pushName, phone: c.phone, stage: c.stage, createdAt: c.createdAt } : null,
-      otherPayments: payments.forCustomer(p.jid).filter((x) => x.id !== p.id).map(row),
+      otherPayments: payments.forCustomer(p.jid, uniId).filter((x) => x.id !== p.id).map(row),
       chat: customers.chatHistory(p.jid).slice(-200).map(chatView),
     };
   }));
@@ -211,7 +423,7 @@ function mount(app) {
     try {
       const f = await getScreenshot(p.screenshotFileId);
       res.setHeader('Content-Type', f.mimeType || p.mimeType || 'image/jpeg');
-      res.setHeader('Cache-Control', 'private, no-cache'); // always revalidate: an URL must never show an old picture
+      res.setHeader('Cache-Control', 'private, no-cache');
       res.setHeader('ETag', `"${p.screenshotFileId}"`);
       res.send(f.buffer);
     } catch (err) {
@@ -219,20 +431,74 @@ function mount(app) {
     }
   });
 
-  app.post('/api/payments/:id/approve', wrap((req) => conversation.approvePayment(req.params.id)));
+  app.post('/api/payments/:id/approve', wrap((req) =>
+    conversation.approvePayment(req.params.id, {
+      markFullPaid: Boolean(req.body?.markFullPaid),
+      confirmedAmount: typeof req.body?.confirmedAmount === 'number' ? req.body.confirmedAmount : undefined,
+    })
+  ));
   app.post('/api/payments/:id/reject', wrap((req) => conversation.rejectPayment(req.params.id)));
   app.post('/api/payments/:id/resend-link', wrap((req) => conversation.resendLink(req.params.id)));
 
+  /** Central pricing API: view and dynamically update prices per university/course. */
+  app.get('/api/pricing', wrap(() => {
+    const overrides = settings.get('pricingOverrides') || {};
+    return {
+      ok: true,
+      editable: MODE === 'live',
+      universities: universities.map((u) => ({
+        id: u.id,
+        name: u.name,
+        shortName: u.shortName,
+        triggers: u.triggers,
+        packages: u.packages.map((c) => ({
+          id: c.id,
+          name: c.name,
+          templateKey: c.templateKey,
+          isTrial: c.isTrial,
+          creditsTrial: c.creditsTrial,
+          basePrice: c._basePrice,
+          overridePrice: overrides[c.id] ?? null,
+          effectivePrice: c.price,
+          hasLink: Boolean(c.groupLink),
+        })),
+      })),
+    };
+  }));
+
+  app.post('/api/pricing', wrap((req) => {
+    if (MODE !== 'live') {
+      throw new Error('Im Test-/Trial-Modus werden Testpreise aus config/payment.json verwendet.');
+    }
+    const incoming = req.body?.prices;
+    if (!incoming || typeof incoming !== 'object') throw new Error('Ungültige Preisdaten');
+    const next = { ...(settings.get('pricingOverrides') || {}) };
+    for (const [id, val] of Object.entries(incoming)) {
+      const c = getCoaching(id);
+      if (!c) throw new Error(`Unbekanntes Paket: ${id}`);
+      if (val == null || val === '' || Number(val) === c._basePrice) {
+        delete next[id];
+      } else {
+        const num = Number(val);
+        if (!Number.isFinite(num) || num <= 0) throw new Error(`Ungültiger Preis für ${c.name}`);
+        next[id] = round(num);
+      }
+    }
+    settings.set('pricingOverrides', next);
+    return { ok: true, pricingOverrides: settings.get('pricingOverrides') };
+  }));
+
   // ---- Chats ----
   const STAGE_INFO = {
-    new: 'neu', ask_coaching: 'wählt Coaching', confirm_coaching: 'bestätigt Coaching', awaiting_screenshot: 'wartet auf Beleg', in_review: 'in Prüfung', verified: 'freigeschaltet',
+    new: 'neu', ask_coaching: 'wählt Coaching', confirm_coaching: 'bestätigt Coaching', ask_package: 'wählt Paket', awaiting_screenshot: 'wartet auf Beleg', in_review: 'in Prüfung', verified: 'freigeschaltet',
   };
   const chatView = (m) => ({
     id: m.id, at: m.at, direction: m.direction, text: m.text,
     hasFile: Boolean(m.fileId), mimeType: m.mimeType || null, paymentId: m.paymentId || null,
   });
 
-  app.get('/api/chats', wrap(() => {
+  app.get('/api/chats', wrap((req) => {
+    const uniFilter = req.query.universityId || '';
     const byJid = new Map();
     for (const m of db.all('chat')) {
       const c = customers.get(m.jid) || customers.all().find((x) => x.lid === m.jid || x.replyJid === m.jid);
@@ -243,11 +509,15 @@ function mount(app) {
       if (!cur.last || m.at > cur.last.at) cur.last = m;
       byJid.set(key, cur);
     }
-    const rows = Array.from(byJid.values()).map(({ jid, customer: c, last, count, incoming }) => {
+    let rows = Array.from(byJid.values()).map(({ jid, customer: c, last, count, incoming }) => {
       const latest = payments.forCustomer(jid)[0];
+      const uniId = c?.universityId || (latest ? universityOfPayment(latest) : '') || getCoaching(c?.coachingId)?.universityId || '';
+      const uni = uniId ? getUniversity(uniId) : null;
       return {
         jid,
         customerId: c?.id || '',
+        universityId: uniId,
+        universityName: uni?.name || '',
         name: customers.displayName(c) || jid,
         phone: c?.phone || '',
         stage: c?.stage || '',
@@ -262,8 +532,13 @@ function mount(app) {
         paymentId: latest?.id || null,
       };
     });
+    if (uniFilter) rows = rows.filter((r) => r.universityId === uniFilter || payments.forCustomer(r.jid, uniFilter).length > 0);
     rows.sort((a, b) => String(b.lastAt).localeCompare(String(a.lastAt)));
-    return { ok: true, rows };
+    return {
+      ok: true,
+      universities: universities.map((u) => ({ id: u.id, name: u.name, shortName: u.shortName })),
+      rows,
+    };
   }));
 
   app.get('/api/chats/:jid', wrap((req) => {
@@ -273,7 +548,7 @@ function mount(app) {
     return {
       ok: true,
       customer: c
-        ? { jid: c.jid, id: c.id, name: customers.displayName(c), pushName: c.pushName, phone: c.phone, stage: c.stage, stageLabel: STAGE_INFO[c.stage] || c.stage, coachingName: getCoaching(c.coachingId)?.name || '', createdAt: c.createdAt }
+        ? { jid: c.jid, id: c.id, name: customers.displayName(c), pushName: c.pushName, phone: c.phone, stage: c.stage, stageLabel: STAGE_INFO[c.stage] || c.stage, universityId: c.universityId || '', coachingName: getCoaching(c.coachingId)?.name || '', createdAt: c.createdAt }
         : { jid, name: jid },
       payments: ps.map(row),
       messages: customers.chatHistory(jid).map(chatView),
@@ -286,7 +561,7 @@ function mount(app) {
     try {
       const f = await getScreenshot(m.fileId);
       res.setHeader('Content-Type', f.mimeType || m.mimeType || 'image/jpeg');
-      res.setHeader('Cache-Control', 'private, no-cache'); // always revalidate: an URL must never show an old picture
+      res.setHeader('Cache-Control', 'private, no-cache');
       res.setHeader('ETag', `"${m.fileId}"`);
       res.send(f.buffer);
     } catch (err) {
@@ -300,10 +575,7 @@ function mount(app) {
     return { ok: true, removed };
   }));
 
-  // ---- Admin alerts ----
   app.post('/api/alerts/test', wrap(() => require('./alerts').sendTest()));
-
-  // Test a receipt without creating a payment or messaging anyone.
 }
 
-module.exports = { mount, STATUS_INFO };
+module.exports = { mount, STATUS_INFO, PARTICIPANT_STATUS_INFO, universityStats, categoryStats };

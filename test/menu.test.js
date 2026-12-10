@@ -121,8 +121,8 @@ test('no link or confirmation before the payment is verified', async () => {
   for (const text of before) assert.ok(!text.includes('chat.whatsapp.com'), `link sent too early: ${text}`);
 });
 
-test('wrong amount → review queue, not access (verification is not skipped)', async () => {
-  const h = await withReceipt(goodReceipt(50)); // paid 50 € for the 100 € package
+test('suspicious or overpaid receipt → review queue, not access (verification is not skipped)', async () => {
+  const h = await withReceipt(goodReceipt(150)); // wrong/overpaid amount for the 100 € package
   const jid = h.phoneJid(14);
   const out = await book(h, jid, 2);
   assert.deepStrictEqual(out, ['Danke! Deine Zahlung wird kurz geprüft. Du bekommst gleich Bescheid.']);
@@ -131,9 +131,27 @@ test('wrong amount → review queue, not access (verification is not skipped)', 
   assert.ok(!out.join('\n').includes('chat.whatsapp.com'));
 });
 
+test('partial payment → marked PARTIAL with remaining balance, no link until second transfer fulfills', async () => {
+  const queue = [
+    goodReceipt(50, { reference: 'Chemie Teil 1' }),
+    goodReceipt(50, { reference: 'Chemie Teil 2' }),
+  ];
+  const h = await createHarness({ receipts: { next: () => queue.shift() } });
+  const jid = h.phoneJid(140);
+  const out1 = await book(h, jid, 2);
+  assert.match(out1[0], /Teilzahlung über 50 € erhalten/);
+  assert.match(out1[0], /Noch offen: 50 €/);
+  assert.strictEqual(h.payments.latestVerified(jid), null, 'no access on partial payment');
+  assert.ok(!out1.join('\n').includes('chat.whatsapp.com'));
+
+  const out2 = await h.say(h.imageMsg(jid, await img(141)));
+  assert.deepStrictEqual(out2, [CONFIRMED]);
+  assert.strictEqual(h.payments.latestVerified(jid).coachingId, 'CHEM_KOMPLETT');
+});
+
 test('admin approval sends the package wording — link for 3, Zoom text for 1', async () => {
   for (const [option, expected] of [['3', CONFIRMED], ['1', PROBE_CONFIRMED]]) {
-    const h = await withReceipt(goodReceipt(7)); // wrong amount → lands in review
+    const h = await withReceipt(goodReceipt(option === '3' ? 50 : 5, { suspicious: true })); // flagged → lands in review
     const jid = h.phoneJid(20 + Number(option));
     await book(h, jid, option);
     const [p] = h.payments.forCustomer(jid);
@@ -178,8 +196,8 @@ test('packages are never found by keyword or AI — only through the menu', asyn
   assert.strictEqual(h.customers.get(jid).coachingId, null);
 });
 
-test('a second package can be booked after the first', async () => {
-  const amounts = [5, 100];
+test('a second package (Komplettpaket) can be booked after Probestunde with trial credit applied', async () => {
+  const amounts = [5, 95]; // 5 € trial + 95 € transfer = 100 € Komplettpaket
   const h = await createHarness({ receipts: { next: () => goodReceipt(amounts.shift()) } });
   const jid = h.phoneJid(19);
   assert.deepStrictEqual(await book(h, jid, 1), [PROBE_CONFIRMED]);

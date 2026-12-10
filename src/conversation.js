@@ -16,6 +16,7 @@ const log = require('./log');
 const msgs = require('./messages');
 const customers = require('./customers');
 const payments = require('./payments');
+const participants = require('./participants');
 const { getCoaching, getMenuEntry, getMenu, detectableCoachings } = require('./config');
 const { detectCoaching, detectMenu, detectPackage, classifyPaidCustomer, keywordMatches, isOnlyGreeting, isOnlyThanks, isYes, isNo, isConfirm, wantsChange } = require('./coaching-detect');
 const alerts = require('./alerts');
@@ -88,6 +89,7 @@ function endStaleBooking(customer) {
   customer.stage = STAGES.NEW;
   customer.coachingId = null;
   customer.menuId = null;
+  customer.universityId = null;
   customers.save(customer);
 }
 
@@ -164,20 +166,24 @@ function chooseCoaching(customer, id) {
 }
 
 async function startCoaching(customer, coaching) {
+  customer.universityId = coaching.universityId;
   customer.coachingId = coaching.id;
   customer.askCount = 0;
   customer.priceSentAt = new Date().toISOString(); // a matching payment can't be older than this
   customer.stage = STAGES.AWAITING_SCREENSHOT;
   customers.save(customer);
+  participants.reconcile(coaching.universityId, customer.jid, { coachingId: coaching.id, customer });
+  const bal = participants.getPackageBalance(coaching.universityId, customer.jid, coaching.id);
   // Menu packages: the price and bank details were already in the group announcement,
-  // so the bot only asks for the receipt (client-specified wording).
+  // so the bot only asks for the receipt (client-specified wording), plus any trial/partial balance note.
   const entry = getMenuEntry(coaching.id);
-  await reply(customer, entry ? msgs.packageRequestReceipt(entry) : msgs.price(coaching));
+  await reply(customer, entry ? msgs.packageRequestReceipt(entry, bal) : msgs.price(coaching, bal));
 }
 
 /** A trigger code like "812" was recognised: show that menu's numbered packages. */
 async function startMenu(customer, menu) {
   customer.stage = STAGES.ASK_PACKAGE;
+  customer.universityId = menu.universityId || menu.id;
   customer.menuId = menu.id;
   customer.coachingId = null;
   customer.askCount = 0;
@@ -203,9 +209,19 @@ async function handleReceipt(customer, msg, media, chatEntry) {
   if (chatEntry) customers.updateChat(chatEntry, { fileId: payment.screenshotFileId, mimeType: media.mimeType, paymentId: payment.id });
 
   if (payment.status === payments.STATUS.VERIFIED) {
-    const { customer: c } = payments.decide(payment.id, payments.STATUS.VERIFIED, 'auto');
-    await sendGroupLink(c || customer, payment);
-    alerts.notify('verified', payments.get(payment.id), c || customer);
+    customer.stage = STAGES.VERIFIED;
+    customer.universityId = coaching.universityId;
+    customer.coachingId = coaching.id;
+    customers.save(customer);
+    await sendGroupLink(customer, payment);
+    alerts.notify('verified', payments.get(payment.id), customer);
+  } else if (payment.status === payments.STATUS.PARTIAL) {
+    customer.stage = STAGES.AWAITING_SCREENSHOT;
+    customer.universityId = coaching.universityId;
+    customer.coachingId = coaching.id;
+    customers.save(customer);
+    const bal = participants.getPackageBalance(coaching.universityId, customer.jid, coaching.id);
+    await reply(customer, msgs.partialPayment(coaching, bal, payment.amount));
   } else {
     await reply(customer, msgs.inReview());
     alerts.notify('review', payment, customer);
@@ -319,11 +335,12 @@ async function handleMessage(msg) {
         return reply(customer, msgs.changeCoaching());
       }
       // "Hi" again → repeat price + bank details, they may have lost them.
+      const bal = participants.getPackageBalance(current.universityId, customer.jid, current.id);
       if (isOnlyGreeting(text)) {
         const entry = getMenuEntry(current.id);
-        return reply(customer, entry ? msgs.packageRequestReceipt(entry) : msgs.price(current));
+        return reply(customer, entry ? msgs.packageRequestReceipt(entry, bal) : msgs.price(current, bal));
       }
-      return reply(customer, msgs.remindScreenshot(current));
+      return reply(customer, msgs.remindScreenshot(current, bal));
     }
 
     case STAGES.ASK_PACKAGE: {
@@ -413,16 +430,22 @@ function requireConnected() {
   if (!bot?.isConnected?.()) throw new Error('WhatsApp ist nicht verbunden – bitte zuerst unter „WhatsApp verbinden“ die Verbindung herstellen.');
 }
 
-async function approvePayment(id) {
+async function approvePayment(id, opts = {}) {
   requireConnected();
   const p = payments.get(id);
   if (!p) throw new Error('Zahlung nicht gefunden');
-  if (![payments.STATUS.NEEDS_REVIEW, payments.STATUS.REJECTED, payments.STATUS.SUPERSEDED].includes(p.status)) {
+  const allowed = [payments.STATUS.NEEDS_REVIEW, payments.STATUS.REJECTED, payments.STATUS.SUPERSEDED];
+  if (opts.markFullPaid) allowed.push(payments.STATUS.PARTIAL);
+  if (!allowed.includes(p.status)) {
     throw new Error('Diese Zahlung ist bereits bestätigt.');
   }
-  const { payment, customer } = payments.decide(id, payments.STATUS.VERIFIED, 'admin');
+  const { payment, customer, coaching, balance } = payments.decide(id, payments.STATUS.VERIFIED, 'admin', '', opts);
   if (!customer) return { ok: true, warning: 'Kunde nicht gefunden – Link nicht gesendet.' };
   try {
+    if (payment.status === payments.STATUS.PARTIAL && balance && !balance.isFulfilled) {
+      await reply(customer, msgs.partialPayment(coaching, balance, payment.confirmedAmount ?? payment.amount));
+      return { ok: true, partial: true, remaining: balance.remainingAmount };
+    }
     const sent = await sendGroupLink(customer, payment);
     return sent ? { ok: true } : { ok: true, warning: 'Für dieses Coaching ist noch kein Gruppenlink eingetragen – der Kunde wurde informiert, dass der Link folgt.' };
   } catch (err) {

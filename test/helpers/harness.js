@@ -5,7 +5,7 @@
  */
 
 function freshModules() {
-  for (const k of Object.keys(require.cache)) if (k.includes('/src/')) delete require.cache[k];
+  for (const k of Object.keys(require.cache)) if (/[\\/]src[\\/]/.test(k)) delete require.cache[k];
 }
 
 async function createHarness({ classify = () => 'UNKNOWN', receipts = {} } = {}) {
