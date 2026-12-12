@@ -38,6 +38,14 @@
     'Auf Standardpreise zurücksetzen': 'Reset to default prices', 'Standardpreis': 'Default price',
     'Paket / Kurs': 'Package / course', 'Typ': 'Type', 'eingetragen': 'configured',
     'wählt Paket': 'choosing package',
+    'Freigeschaltet': 'Unlocked', 'Paket-Zahlungen →': 'Package payments →',
+    '⬇ Teilnehmer & Salden (CSV)': '⬇ Participants & balances (CSV)',
+    'Teilnehmer suchen (Name, Telefon, Paket)…': 'Search participants (name, phone, package)…',
+    'Klicke auf eine Universität für strikt getrennte Teilnehmer & Zahlungen': 'Click a university for strictly isolated participants & payments',
+    'Teilnehmer & Umsatz pro Universität': 'Participants & revenue per university',
+    'Aggregierte Auswertung über alle Universitäten – jede Universität bleibt intern strikt getrennt.': 'Aggregated summary across all universities – each university remains strictly isolated internally.',
+    'Direkt': 'Direct', 'Teilnehmer (bez.)': 'Participants (paid)', 'Diesen Monat': 'This month',
+    'Offen / Teilz.': 'Open / Partial',
     // review page
     'Alle Belege, die nicht automatisch bestätigt werden konnten – über alle Coachings. Älteste zuerst.':
       'All receipts that could not be confirmed automatically – across all coachings. Oldest first.',
@@ -263,6 +271,19 @@
     [/^(.+) nicht gefunden$/, '$1 not found'],
     [/^Unbekanntes Coaching (.+)$/, 'Unknown coaching $1'],
     [/^(.+) – Coaching-Dashboard$/, (m, a) => translate(a) + ' – Coaching Dashboard'],
+    [/^Codewort: (.+) · Streng getrennte Ansicht für (.+)\.$/, 'Codeword: $1 · Strictly isolated view for $2.'],
+    [/^Streng getrennte Ansicht für (.+)\.$/, 'Strictly isolated view for $1.'],
+    [/^Codewort: (.+)$/, 'Codeword: $1'],
+    [/^(\d+) bezahlt · (\d+) offen \/ Teilzahlung$/, '$1 paid · $2 open / partial'],
+    [/^diesen Monat: (.+)$/, 'this month: $1'],
+    [/^(\d+) Teilnehmer mit Restbetrag$/, '$1 participants with open balance'],
+    [/^Teilnehmer & Zahlungsstatus \((\d+)\)$/, 'Participants & payment status ($1)'],
+    [/^Einzelne Zahlungsbelege \((\d+)\)$/, 'Individual payment receipts ($1)'],
+    [/^Universitäten \((\d+)\)$/, 'Universities ($1)'],
+    [/^(\d+) Teilnehmer \((\d+) bezahlt\)$/, '$1 participants ($2 paid)'],
+    [/^Bezahlt: (.+)$/, 'Paid: $1'],
+    [/^Offen: (.+)$/, 'Open: $1'],
+    [/^Codewort: (.+) · (\d+) Pakete$/, 'Codeword: $1 · $2 packages'],
   ];
   // Words inside longer generated lines ("Zahlung Z-1004 · Kunde K-1004 · eingegangen …")
   const WORDS = [

@@ -26,7 +26,7 @@ function universityOfPayment(p) {
 
 function effectivePaidOf(p) {
   if (typeof p.confirmedAmount === 'number' && Number.isFinite(p.confirmedAmount)) return p.confirmedAmount;
-  if (typeof p.amount === 'number' && Number.isFinite(p.amount)) return p.amount;
+  if (typeof p.amount === 'number' && Number.isFinite(p.amount) && p.amount > 0) return p.amount;
   return Number(p.expectedAmount) || 0;
 }
 
@@ -145,7 +145,8 @@ function reconcile(universityId, jid, { coachingId, customer, persist = true } =
   if (!universityId || !jid) return null;
   const existing = get(universityId, jid);
   const uniPayments = paymentsForUniversityAndJid(universityId, jid);
-  const latestPay = uniPayments[uniPayments.length - 1] || null;
+  const nonRejected = uniPayments.filter((p) => p.status !== 'REJECTED' && p.status !== 'SUPERSEDED');
+  const latestPay = nonRejected[nonRejected.length - 1] || uniPayments[uniPayments.length - 1] || null;
   const activeCoachingId = coachingId || existing?.coachingId || latestPay?.coachingId || null;
   if (!activeCoachingId) return existing;
 
@@ -206,7 +207,7 @@ function forUniversity(universityId) {
   for (const p of db.all('payments')) {
     if (universityOfPayment(p) !== universityId) continue;
     if (!map.has(p.jid)) {
-      const fresh = reconcile(universityId, p.jid, { coachingId: p.coachingId, persist: false });
+      const fresh = reconcile(universityId, p.jid, { persist: false });
       if (fresh) map.set(p.jid, fresh);
     }
   }
