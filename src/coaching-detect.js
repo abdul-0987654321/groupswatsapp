@@ -189,15 +189,18 @@ async function classifyPaidCustomer(text, ownedNames) {
  * A package menu opened by its trigger code ("812") or one of its keywords ("chemie").
  * Checked before coaching detection, so a trigger never falls through to the AI.
  */
+// Harmless words around a numeric trigger code ("Code 812", "Codewort 812") still count as that code.
+const CODE_WRAPPER_WORDS = new Set(['code', 'codewort', 'passwort', 'pin', 'nr', 'nummer', 'number', 'trigger', 'uni', 'kurs']);
+
 function detectMenu(text) {
   const toks = tokens(text);
   if (!toks.length) return null;
-  // Everything that isn't a greeting ("hallo 812" still counts as just the code).
-  const meaningful = toks.filter((t) => !GREETINGS.has(t));
+  // Everything that isn't a greeting or code wrapper ("hallo 812", "Code 812" still count as just the code).
+  const meaningful = toks.filter((t) => !GREETINGS.has(t) && !CODE_WRAPPER_WORDS.has(t));
   for (const menu of menus) {
     const codes = menu.triggers.map(normalize).filter(Boolean);
     const words = menu.keywords.map(normalize).filter(Boolean);
-    // A numeric code only counts as the whole message — so "ich habe 812 Euro überwiesen"
+    // A numeric code only counts when it's the only meaningful token — so "ich habe 812 Euro überwiesen"
     // is not read as a booking trigger.
     const codeHit = codes.some((c) => (/^[0-9]+$/.test(c) ? meaningful.length === 1 && meaningful[0] === c : toks.includes(c)));
     if (codeHit || toks.some((t) => words.includes(t))) return menu;

@@ -11,13 +11,16 @@
 <div id="nav"></div>
 <main style="max-width:1300px">
   <h1>Chats</h1>
-  <p class="lead">Alle WhatsApp-Gespräche mit Kunden – inklusive geschickter Bilder. Wähle links einen Kunden aus.</p>
+  <p class="lead">Alle WhatsApp-Gespräche mit Kunden – inklusive geschickter Bilder. Oben nach Universität/Codewort filtern und links einen Kunden auswählen.</p>
   <div id="err"></div>
+  <div class="uni-bar" id="chatUniBar" style="margin-top:0">
+    <div class="uni-tabs" id="chatUniTabs" role="tablist" aria-label="Chats nach Universität filtern"></div>
+    <select id="uniFilter" style="max-width:280px" aria-label="Universität filtern"></select>
+  </div>
   <div class="card chats" id="chats">
     <div class="list">
       <div class="search stack" style="gap:6px">
         <input type="search" id="q" placeholder="Suche nach Name, ID oder Telefon…" aria-label="Suche">
-        <select id="uniFilter" hidden aria-label="Universität filtern"></select>
       </div>
       <div class="items" id="items"><p class="muted" style="padding:12px">Lade…</p></div>
     </div>
@@ -28,7 +31,7 @@
 <script src="/nav.js"></script>
 <script>
 let rows = [];
-let selectedUni = '';
+let selectedUni = new URLSearchParams(location.search).get('uni') || '';
 let current = decodeURIComponent(location.hash.slice(1)) || null;
 const box = document.getElementById('chats');
 
@@ -38,6 +41,30 @@ function when(iso) {
   return d.toDateString() === new Date().toDateString()
     ? d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })
     : d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' });
+}
+
+function renderUniFilter(d) {
+  const unis = d.universities || [];
+  const tabsEl = document.getElementById('chatUniTabs');
+  const sel = document.getElementById('uniFilter');
+  const useTabs = unis.length <= 8;
+  tabsEl.hidden = !useTabs;
+  sel.hidden = useTabs;
+
+  if (useTabs) {
+    const allTab = `<button type="button" class="uni-tab ${selectedUni === '' ? 'active' : ''}" data-uni="">Alle Chats <span class="code-tag">${d.totalChats ?? rows.length}</span></button>`;
+    const uniTabs = unis.map((u) => {
+      const code = u.triggers?.[0] ? ` · ${esc(u.triggers[0])}` : '';
+      return `<button type="button" class="uni-tab ${selectedUni === u.id ? 'active' : ''}" data-uni="${esc(u.id)}">${esc(u.shortName || u.name)}${code} <span class="code-tag">${u.chatCount ?? 0}</span></button>`;
+    }).join('');
+    const noneTab = `<button type="button" class="uni-tab ${selectedUni === '__NONE__' ? 'active' : ''}" data-uni="__NONE__">Ohne Codewort <span class="code-tag">${d.uncategorizedCount ?? 0}</span></button>`;
+    tabsEl.innerHTML = allTab + uniTabs + noneTab;
+  } else {
+    sel.innerHTML =
+      `<option value="">Alle Universitäten (${d.totalChats ?? rows.length})</option>` +
+      unis.map((u) => `<option value="${esc(u.id)}" ${u.id === selectedUni ? 'selected' : ''}>${esc(u.name)}${u.triggers?.[0] ? ` (${esc(u.triggers[0])})` : ''} – ${u.chatCount ?? 0}</option>`).join('') +
+      `<option value="__NONE__" ${selectedUni === '__NONE__' ? 'selected' : ''}>Ohne Codewort (${d.uncategorizedCount ?? 0})</option>`;
+  }
 }
 
 function drawList() {
@@ -57,14 +84,7 @@ async function loadList() {
     const q = selectedUni ? `?universityId=${encodeURIComponent(selectedUni)}` : '';
     const d = await api('/api/chats' + q);
     rows = d.rows;
-    const sel = document.getElementById('uniFilter');
-    if (d.universities && d.universities.length > 1) {
-      sel.hidden = false;
-      sel.innerHTML = `<option value="">Alle Universitäten</option>` +
-        d.universities.map((u) => `<option value="${esc(u.id)}" ${u.id === selectedUni ? 'selected' : ''}>${esc(u.name)}</option>`).join('');
-    } else {
-      sel.hidden = true;
-    }
+    renderUniFilter(d);
     drawList();
   } catch (e) { document.getElementById('err').innerHTML = `<div class="banner err">${esc(e.message)}</div>`; }
 }
@@ -116,6 +136,12 @@ document.getElementById('items').addEventListener('click', (e) => {
 document.getElementById('q').addEventListener('input', drawList);
 document.getElementById('uniFilter').addEventListener('change', (e) => {
   selectedUni = e.target.value;
+  loadList();
+});
+document.getElementById('chatUniTabs').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-uni]');
+  if (!btn) return;
+  selectedUni = btn.dataset.uni;
   loadList();
 });
 

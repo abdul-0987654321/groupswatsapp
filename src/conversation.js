@@ -165,8 +165,15 @@ function chooseCoaching(customer, id) {
   return startCoaching(customer, getCoaching(id));
 }
 
+function addCustomerUniversity(customer, uniId) {
+  if (!uniId) return;
+  customer.universityId = uniId;
+  const list = Array.isArray(customer.universityIds) ? customer.universityIds : [];
+  if (!list.includes(uniId)) customer.universityIds = [...list, uniId];
+}
+
 async function startCoaching(customer, coaching) {
-  customer.universityId = coaching.universityId;
+  addCustomerUniversity(customer, coaching.universityId);
   customer.coachingId = coaching.id;
   customer.askCount = 0;
   customer.priceSentAt = new Date().toISOString(); // a matching payment can't be older than this
@@ -183,7 +190,7 @@ async function startCoaching(customer, coaching) {
 /** A trigger code like "812" was recognised: show that menu's numbered packages. */
 async function startMenu(customer, menu) {
   customer.stage = STAGES.ASK_PACKAGE;
-  customer.universityId = menu.universityId || menu.id;
+  addCustomerUniversity(customer, menu.universityId || menu.id);
   customer.menuId = menu.id;
   customer.coachingId = null;
   customer.askCount = 0;

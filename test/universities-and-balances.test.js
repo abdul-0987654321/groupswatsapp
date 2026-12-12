@@ -451,3 +451,44 @@ test('admin confirmation of foreign-currency or oversized test receipt for trial
     await env.cleanup();
   }
 });
+
+test('chats API filters strictly by university codeword and separates uncategorized chats, while Code 812 triggers', async () => {
+  const receipts = [
+    receipt(5, 'Mainz Packet 1'),
+    receipt(10, 'Heidelberg Packet 1'),
+  ];
+  const env = await setupMultiHarness(makeMultiCatalog(), receipts);
+  try {
+    const { h, getJson } = env;
+    const j1 = h.phoneJid(501); // UNI_A + UNI_B
+    const j2 = h.phoneJid(502); // UNI_A only via "Code 812"
+    const j3 = h.phoneJid(503); // no codeword
+
+    await h.say(h.textMsg(j1, '812'));
+    await h.say(h.textMsg(j1, '1'));
+    await h.say(h.imageMsg(j1, await img(501)));
+    await h.say(h.textMsg(j1, '813'));
+    await h.say(h.textMsg(j1, '1'));
+    await h.say(h.imageMsg(j1, await img(502)));
+
+    const [m2] = await h.say(h.textMsg(j2, 'Code 812'));
+    assert.ok(m2.includes('Probestunde'), '"Code 812" opens the menu');
+
+    await h.say(h.textMsg(j3, 'Hallo allgemeine Frage'));
+
+    const allChats = await getJson('/api/chats');
+    assert.strictEqual(allChats.totalChats, 3);
+    assert.strictEqual(allChats.uncategorizedCount, 1);
+
+    const uniAChats = await getJson('/api/chats?universityId=UNI_A');
+    assert.deepStrictEqual(uniAChats.rows.map((r) => r.jid).sort(), [j1, j2].sort());
+
+    const uniBChats = await getJson('/api/chats?universityId=UNI_B');
+    assert.deepStrictEqual(uniBChats.rows.map((r) => r.jid), [j1]);
+
+    const noneChats = await getJson('/api/chats?universityId=__NONE__');
+    assert.deepStrictEqual(noneChats.rows.map((r) => r.jid), [j3]);
+  } finally {
+    await env.cleanup();
+  }
+});

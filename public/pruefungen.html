@@ -33,7 +33,7 @@ async function load() {
     const d = await api('/api/reviews' + q);
     const bar = document.getElementById('uniFilterBar');
     const sel = document.getElementById('uniFilter');
-    if (d.universities && d.universities.length > 1) {
+    if (d.universities && d.universities.length >= 1) {
       bar.hidden = false;
       sel.innerHTML = `<option value="">Alle Universitäten</option>` +
         d.universities.map((u) => `<option value="${esc(u.id)}" ${u.id === selectedUni ? 'selected' : ''}>${esc(u.name)}</option>`).join('');

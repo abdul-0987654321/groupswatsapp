@@ -509,14 +509,24 @@ function mount(app) {
       if (!cur.last || m.at > cur.last.at) cur.last = m;
       byJid.set(key, cur);
     }
-    let rows = Array.from(byJid.values()).map(({ jid, customer: c, last, count, incoming }) => {
-      const latest = payments.forCustomer(jid)[0];
-      const uniId = c?.universityId || (latest ? universityOfPayment(latest) : '') || getCoaching(c?.coachingId)?.universityId || '';
+    const allRows = Array.from(byJid.values()).map(({ jid, customer: c, last, count, incoming }) => {
+      const custPayments = payments.forCustomer(jid);
+      const latest = custPayments[0];
+      const uniIdSet = new Set(Array.isArray(c?.universityIds) ? c.universityIds : []);
+      if (c?.universityId) uniIdSet.add(c.universityId);
+      if (c?.coachingId && getCoaching(c.coachingId)?.universityId) uniIdSet.add(getCoaching(c.coachingId).universityId);
+      for (const p of custPayments) {
+        const pUni = universityOfPayment(p);
+        if (pUni && pUni !== 'DEFAULT') uniIdSet.add(pUni);
+      }
+      const universityIds = Array.from(uniIdSet);
+      const uniId = c?.universityId || (latest ? universityOfPayment(latest) : '') || getCoaching(c?.coachingId)?.universityId || universityIds[0] || '';
       const uni = uniId ? getUniversity(uniId) : null;
       return {
         jid,
         customerId: c?.id || '',
         universityId: uniId,
+        universityIds,
         universityName: uni?.name || '',
         name: customers.displayName(c) || jid,
         phone: c?.phone || '',
@@ -532,11 +542,32 @@ function mount(app) {
         paymentId: latest?.id || null,
       };
     });
-    if (uniFilter) rows = rows.filter((r) => r.universityId === uniFilter || payments.forCustomer(r.jid, uniFilter).length > 0);
-    rows.sort((a, b) => String(b.lastAt).localeCompare(String(a.lastAt)));
+    allRows.sort((a, b) => String(b.lastAt).localeCompare(String(a.lastAt)));
+    const uniCounts = {};
+    for (const u of universities) uniCounts[u.id] = 0;
+    let uncategorizedCount = 0;
+    for (const r of allRows) {
+      if (!r.universityIds.length) uncategorizedCount++;
+      for (const id of r.universityIds) {
+        if (id in uniCounts) uniCounts[id]++;
+      }
+    }
+    const rows = !uniFilter
+      ? allRows
+      : uniFilter === '__NONE__'
+        ? allRows.filter((r) => r.universityIds.length === 0)
+        : allRows.filter((r) => r.universityIds.includes(uniFilter));
     return {
       ok: true,
-      universities: universities.map((u) => ({ id: u.id, name: u.name, shortName: u.shortName })),
+      universities: universities.map((u) => ({
+        id: u.id,
+        name: u.name,
+        shortName: u.shortName,
+        triggers: u.triggers,
+        chatCount: uniCounts[u.id] || 0,
+      })),
+      totalChats: allRows.length,
+      uncategorizedCount,
       rows,
     };
   }));

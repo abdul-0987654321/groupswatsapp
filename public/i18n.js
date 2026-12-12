@@ -46,6 +46,8 @@
     'Aggregierte Auswertung über alle Universitäten – jede Universität bleibt intern strikt getrennt.': 'Aggregated summary across all universities – each university remains strictly isolated internally.',
     'Direkt': 'Direct', 'Teilnehmer (bez.)': 'Participants (paid)', 'Diesen Monat': 'This month',
     'Offen / Teilz.': 'Open / Partial',
+    'Alle Chats': 'All chats', 'Ohne Codewort': 'No codeword',
+    'Alle WhatsApp-Gespräche mit Kunden – inklusive geschickter Bilder. Oben nach Universität/Codewort filtern und links einen Kunden auswählen.': 'All WhatsApp conversations with customers – including images they sent. Filter by university/codeword above and select a customer on the left.',
     // review page
     'Alle Belege, die nicht automatisch bestätigt werden konnten – über alle Coachings. Älteste zuerst.':
       'All receipts that could not be confirmed automatically – across all coachings. Oldest first.',
@@ -284,6 +286,8 @@
     [/^Bezahlt: (.+)$/, 'Paid: $1'],
     [/^Offen: (.+)$/, 'Open: $1'],
     [/^Codewort: (.+) · (\d+) Pakete$/, 'Codeword: $1 · $2 packages'],
+    [/^Alle Universitäten \((\d+)\)$/, 'All universities ($1)'],
+    [/^Ohne Codewort \((\d+)\)$/, 'No codeword ($1)'],
   ];
   // Words inside longer generated lines ("Zahlung Z-1004 · Kunde K-1004 · eingegangen …")
   const WORDS = [
