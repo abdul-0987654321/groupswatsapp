@@ -11,10 +11,12 @@ const { createMemoryBackend } = require('./storage/backend-memory');
 const bot = require('./bot');
 const auth = require('./auth');
 const conversation = require('./conversation');
+const { startSelfPing } = require('./self-ping');
 
 const PORT = Number(process.env.PORT || 3000);
 const startedAt = new Date().toISOString();
 const state = { ready: false, storageError: null, storageWarning: null };
+let selfPing = null;
 
 const app = express();
 app.set('trust proxy', 1);
@@ -173,6 +175,7 @@ async function boot() {
 
   conversation.attach(bot);
   require('./zoom-reminder').start();
+  selfPing = startSelfPing();
   state.ready = true;
 
   // On a Render deploy the old instance keeps running until this one is healthy, then gets SIGTERM
@@ -204,6 +207,7 @@ async function shutdown(signal) {
   if (shuttingDown) return;
   shuttingDown = true;
   log.info(`${signal} received — saving data and shutting down.`);
+  selfPing?.stop();
   server.close();
   await bot.stop();
   try {

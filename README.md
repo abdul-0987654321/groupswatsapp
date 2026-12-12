@@ -70,11 +70,10 @@ Open `https://<service>.onrender.com`, log in and go to **WhatsApp-Status**. The
 
 The login is stored in the Google Sheet. After restarts or deploys the bot reconnects without a new QR or pairing code. On a deploy, the new instance waits about 25 s for the old one to save its last session changes, then re-reads the session before connecting.
 
-### 4. UptimeRobot (keeps the free service awake)
-Add a new monitor:
-- Type: **HTTP(s)**
-- URL: `https://<service>.onrender.com/health`
-- Interval: **5 minutes**
+### 4. Keep-alive without UptimeRobot (built-in self-ping + optional Apps Script trigger)
+The server includes a built-in self-ping (`src/self-ping.js`) that automatically calls `${RENDER_EXTERNAL_URL}/health` every 4 minutes while running on Render (configurable with `SELF_PING_URL`, `SELF_PING_INTERVAL_MS`, or disabled with `SELF_PING_ENABLED=false`).
+
+**Note on Render Free Tier:** self-ping keeps an already-awake service active by sending external traffic through Render's public URL, **but** if Render ever sleeps or restarts the container, a sleeping process cannot wake itself. To wake it up automatically without UptimeRobot, open **Extensions → Apps Script** in your Google Sheet, add Script Property `APP_URL = https://<service>.onrender.com`, and add a 5-minute time-driven trigger for `pingRender`.
 
 `/health` needs no login and always returns 200.
 

@@ -197,3 +197,13 @@ function getFile_(id) {
   var blob = file.getBlob();
   return { ok: true, mimeType: blob.getContentType(), base64: Utilities.base64Encode(blob.getBytes()) };
 }
+
+/**
+ * Optional UptimeRobot replacement: set APP_URL (e.g. https://your-bot.onrender.com)
+ * in Script Properties and add a 5-minute time-driven trigger for pingRender.
+ */
+function pingRender() {
+  var url = String(PropertiesService.getScriptProperties().getProperty('APP_URL') || '').trim().replace(/\/+$/, '');
+  if (!url) return;
+  UrlFetchApp.fetch(url + '/health', { muteHttpExceptions: true });
+}
