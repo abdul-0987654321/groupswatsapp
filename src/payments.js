@@ -15,6 +15,7 @@ const participants = require('./participants');
 const { readReceipt } = require('./receipt-reader');
 const { verify } = require('./verify');
 const { fingerprints } = require('./image-hash');
+const { normalizeCurrency } = require('./money');
 
 const STATUS = {
   VERIFIED: 'VERIFIED',
@@ -185,13 +186,20 @@ function decide(id, status, by = 'admin', note = '', { confirmedAmount, markFull
       remainingAmount: p.expectedAmount || coaching?.price || 0,
     };
 
+    const sameCurrency = !p.currency || normalizeCurrency(p.currency) === (p.expectedCurrency || CURRENCY);
+    const rawAmount = sameCurrency && typeof p.amount === 'number' ? p.amount : null;
+    const defaultAdminAmount =
+      rawAmount != null
+        ? coaching?.isTrial && rawAmount > coaching.price
+          ? coaching.price
+          : rawAmount
+        : balBefore.remainingAmount || p.expectedAmount || 0;
+
     const resolvedAmount = markFullPaid
-      ? Math.max(typeof p.amount === 'number' ? p.amount : 0, balBefore.remainingAmount)
+      ? Math.max(rawAmount ?? 0, balBefore.remainingAmount)
       : typeof confirmedAmount === 'number' && Number.isFinite(confirmedAmount)
         ? confirmedAmount
-        : typeof p.amount === 'number'
-          ? p.amount
-          : balBefore.remainingAmount || p.expectedAmount || 0;
+        : defaultAdminAmount;
 
     let updated = {
       ...p,

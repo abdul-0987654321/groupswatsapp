@@ -420,3 +420,34 @@ test('admin approval of flagged partial receipt updates balance without leaking 
     await env.cleanup();
   }
 });
+
+test('admin confirmation of foreign-currency or oversized test receipt for trial credits the trial price, not raw PKR/100', async () => {
+  const receipts = [
+    receipt(500, 'NayaPay Test', { currency: 'PKR', recipientName: 'Abdul', recipientIban: '03371456781' }),
+    receipt(95, 'Mainz Packet 2 Rest'),
+  ];
+  const env = await setupMultiHarness(makeMultiCatalog(), receipts);
+  try {
+    const { h, participants } = env;
+    const jid = h.phoneJid(402);
+    await h.say(h.textMsg(jid, '812'));
+    await h.say(h.textMsg(jid, '1'));
+    await h.say(h.imageMsg(jid, await img(403)));
+    const [pTrial] = h.payments.forCustomer(jid, 'UNI_A');
+    assert.strictEqual(pTrial.status, 'NEEDS_REVIEW');
+
+    await h.conversation.approvePayment(pTrial.id);
+    assert.strictEqual(participants.get('UNI_A', jid).totalPaid, 5);
+
+    await h.say(h.textMsg(jid, '812'));
+    const [ask] = await h.say(h.textMsg(jid, '2'));
+    assert.match(ask, /5 €.*angerechnet/);
+    assert.match(ask, /95 €/);
+
+    const [done] = await h.say(h.imageMsg(jid, await img(404)));
+    assert.ok(done.includes('TEST-UNI-A'));
+    assert.strictEqual(participants.get('UNI_A', jid).totalPaid, 100);
+  } finally {
+    await env.cleanup();
+  }
+});
