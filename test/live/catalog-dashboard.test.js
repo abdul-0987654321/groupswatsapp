@@ -91,9 +91,11 @@ test('create university with codeword 291 and new course directly from dashboard
     assert.strictEqual(config.universities.length, 2);
     assert.ok(config.getUniversity(newUniId));
 
-    // 4. WhatsApp bot immediately handles codeword 291 and keeps "Hi" silent
-    const silentReply = await h.say(h.textMsg(h.phoneJid(701), 'Hi'));
-    assert.deepStrictEqual(silentReply, [], 'greeting without codeword must still stay unanswered');
+    // 4. WhatsApp bot immediately handles codeword 291 and keeps off-topic messages silent (greetings ask for codeword only)
+    const offTopic = await h.say(h.textMsg(h.phoneJid(701), 'Hallo, kurze Frage zu etwas anderem'));
+    assert.deepStrictEqual(offTopic, [], 'off-topic message without codeword must stay unanswered');
+    const greetReply = await h.say(h.textMsg(h.phoneJid(706), 'Hi'));
+    assert.deepStrictEqual(greetReply, ['Hallo! Bitte gib dein Codewort ein.']);
 
     const jid291 = h.phoneJid(702);
     const menuReply = await h.say(h.textMsg(jid291, '291'));

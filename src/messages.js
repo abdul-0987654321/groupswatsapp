@@ -66,6 +66,7 @@ function balanceNote(bal, lang) {
 const TEXTS = {
   de: {
     welcome: () => 'Willkommen! Für welches Coaching interessierst du dich?',
+    askCodeword: () => 'Hallo! Bitte gib dein Codewort ein.',
     askCoaching: () => 'Für welches Coaching interessierst du dich?',
     price: (c, bal = null) => {
       const due = bal && bal.totalPaid > 0 ? bal.remainingAmount : c.price;
@@ -124,6 +125,7 @@ const TEXTS = {
   },
   en: {
     welcome: () => 'Welcome! Which coaching are you interested in?',
+    askCodeword: () => 'Hi! Please enter your codeword.',
     askCoaching: () => 'Which coaching are you interested in?',
     price: (c, bal = null) => {
       const due = bal && bal.totalPaid > 0 ? bal.remainingAmount : c.price;

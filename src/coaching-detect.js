@@ -104,8 +104,20 @@ function isOnlyThanks(text) {
   return toks.length > 0 && toks.every((t) => THANKS_WORDS.has(t));
 }
 
+const PURE_GREETING_WORDS = new Set([
+  'hallo', 'halo', 'hi', 'hy', 'hey', 'hello', 'helo', 'moin', 'servus', 'guten', 'tag', 'morgen', 'abend', 'abends',
+  'gruss', 'gott', 'gruezi', 'salam', 'selam', 'assalam', 'alaikum', 'wa', 'walaikum', 'na', 'yo', 'hola', 'there',
+  'good', 'morning', 'evening', 'afternoon', 'hiya', 'greetings',
+]);
+function isPureGreetingWord(t) {
+  return PURE_GREETING_WORDS.has(t) || /^(h+i+|h+e+y+|h+a+l+o+|h+e+l+o+|s+a+l+a+m+)$/.test(t);
+}
+function isPureGreeting(text) {
+  const toks = tokens(text);
+  return toks.length > 0 && toks.every(isPureGreetingWord);
+}
 function isGreetingWord(t) {
-  return GREETINGS.has(t) || /^(h+i+|h+e+y+|h+a+l+o+|h+e+l+o+|s+a+l+a+m+)$/.test(t);
+  return GREETINGS.has(t) || isPureGreetingWord(t);
 }
 function isOnlyGreeting(text) {
   const toks = tokens(text);
@@ -243,4 +255,4 @@ async function detectCoaching(text, { useAI = true } = {}) {
   return code === 'UNKNOWN' ? { id: null, source: 'ai' } : { id: code, source: 'ai' };
 }
 
-module.exports = { detectCoaching, detectMenu, detectPackage, classifyPaidCustomer, keywordMatches, normalize, editDistance, isOnlyGreeting, isOnlyThanks, isYes, isNo, isConfirm, wantsChange };
+module.exports = { detectCoaching, detectMenu, detectPackage, classifyPaidCustomer, keywordMatches, normalize, editDistance, isOnlyGreeting, isPureGreeting, isOnlyThanks, isYes, isNo, isConfirm, wantsChange };

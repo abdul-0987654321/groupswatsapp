@@ -18,7 +18,7 @@ const customers = require('./customers');
 const payments = require('./payments');
 const participants = require('./participants');
 const { getCoaching, getMenuEntry, getMenu, detectableCoachings } = require('./config');
-const { detectCoaching, detectMenu, detectPackage, classifyPaidCustomer, keywordMatches, isOnlyGreeting, isOnlyThanks, isYes, isNo, isConfirm, wantsChange } = require('./coaching-detect');
+const { detectCoaching, detectMenu, detectPackage, classifyPaidCustomer, keywordMatches, isOnlyGreeting, isPureGreeting, isOnlyThanks, isYes, isNo, isConfirm, wantsChange } = require('./coaching-detect');
 const alerts = require('./alerts');
 const settings = require('./settings');
 const db = require('./storage/db');
@@ -286,12 +286,12 @@ async function handleMessage(msg) {
    */
   if (bookingExpired(customer)) endStaleBooking(customer);
 
+  if (isTriggerOnly() && !trigger && !media && customer.stage !== STAGES.IN_REVIEW && isPureGreeting(text)) {
+    await markRead(msg);
+    return reply(customer, msgs.askCodeword());
+  }
   if (isTriggerOnly() && !trigger && !ACTIVE_STAGES.includes(customer.stage)) {
     log.info(`No reply to ${customer.phone || customer.jid} (stage ${customer.stage}, no trigger) — left unread for the owner.`);
-    return false;
-  }
-  if (isTriggerOnly() && !trigger && !media && customer.stage !== STAGES.IN_REVIEW && isOnlyGreeting(text)) {
-    log.info(`No reply to ${customer.phone || customer.jid} (stage ${customer.stage}, greeting only) — left unread for the owner.`);
     return false;
   }
   await markRead(msg);
