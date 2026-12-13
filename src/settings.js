@@ -10,6 +10,8 @@ const DEFAULTS = {
   zoomLink: '', zoomMeetingAt: '', zoomSent: { at: '', jids: [] },
   // Central runtime pricing overrides: { [coachingId]: numericPrice }
   pricingOverrides: {},
+  // Dashboard-managed universities, codewords, courses/packages (overrides config/catalog.json when set)
+  catalogData: null,
 };
 
 // Validators return the cleaned value or throw.
@@ -63,6 +65,11 @@ const VALIDATE = {
       out[String(id)] = Math.round(n * 100) / 100;
     }
     return out;
+  },
+  catalogData: (v) => {
+    if (v == null) return null;
+    if (typeof v !== 'object' || Array.isArray(v)) throw new Error('Ungültige Katalog-Daten');
+    return v;
   },
 };
 

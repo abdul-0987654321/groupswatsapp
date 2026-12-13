@@ -7,7 +7,7 @@
  */
 
 const path = require('path');
-const { coachings, universities, getCoaching, getUniversity, getMenuEntry, CURRENCY, MODE, TIMEZONE } = require('./config');
+const { coachings, universities, getCoaching, getUniversity, getMenuEntry, reloadCatalog, getRawCatalog, validateCatalogObject, CURRENCY, MODE, TIMEZONE } = require('./config');
 const payments = require('./payments');
 const participants = require('./participants');
 const customers = require('./customers');
@@ -486,6 +486,269 @@ function mount(app) {
     }
     settings.set('pricingOverrides', next);
     return { ok: true, pricingOverrides: settings.get('pricingOverrides') };
+  }));
+
+  // ---- Dynamic Catalog Management (Universities, Codewords, Packages) ----
+  function slugifyCatalogKey(val, fallback = 'ITEM') {
+    const ascii = String(val || '')
+      .replace(/[äÄ]/g, 'ae').replace(/[öÖ]/g, 'oe').replace(/[üÜ]/g, 'ue').replace(/ß/g, 'ss')
+      .replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '').toUpperCase();
+    return ascii || fallback;
+  }
+
+  function parseTriggerList(raw) {
+    const arr = Array.isArray(raw) ? raw : String(raw || '').split(/[,;\n]+/);
+    const seen = new Set();
+    const out = [];
+    for (const item of arr) {
+      const cleaned = String(item || '').trim().toLowerCase();
+      if (cleaned && !seen.has(cleaned)) {
+        seen.add(cleaned);
+        out.push(cleaned);
+      }
+    }
+    return out;
+  }
+
+  function validateGroupLink(link) {
+    const trimmed = String(link || '').trim();
+    if (!trimmed) return '';
+    let parsed;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      throw new Error('Ungültiger Gruppenlink (bitte komplette URL mit https://... angeben).');
+    }
+    if (!['http:', 'https:'].includes(parsed.protocol)) {
+      throw new Error('Gruppenlink muss mit https:// oder http:// beginnen.');
+    }
+    return trimmed;
+  }
+
+  async function saveAndReloadCatalog(nextCatalog) {
+    validateCatalogObject(nextCatalog);
+    settings.set('catalogData', nextCatalog);
+    reloadCatalog();
+    await db.flush();
+    return getRawCatalog();
+  }
+
+  app.get('/api/catalog', wrap(() => ({
+    ok: true,
+    mode: MODE,
+    pricingEditable: MODE === 'live',
+    ...getRawCatalog(),
+    pricingOverrides: settings.get('pricingOverrides') || {},
+  })));
+
+  app.post('/api/catalog/university', wrap(async (req) => {
+    const body = req.body || {};
+    const raw = getRawCatalog();
+    const templates = raw.packageTemplates || {};
+    const name = String(body.name || '').trim();
+    if (!name) throw new Error('Bitte einen Namen für die Universität / das Fach angeben.');
+
+    const shortName = String(body.shortName || '').trim() || name;
+    const referencePrefix = String(body.referencePrefix || '').trim() || shortName;
+    const triggers = parseTriggerList(body.triggers);
+    if (!triggers.length) throw new Error('Bitte mindestens ein Codewort (z. B. 291) angeben.');
+    const keywords = parseTriggerList(body.keywords);
+    const groupLink = validateGroupLink(body.groupLink);
+
+    const requestedPkgs = Array.isArray(body.packages) && body.packages.length
+      ? body.packages.map((p) => String(p).trim()).filter(Boolean)
+      : Object.keys(templates);
+    if (!requestedPkgs.length) throw new Error('Bitte mindestens ein Paket auswählen.');
+    for (const key of requestedPkgs) {
+      if (!templates[key]) throw new Error(`Unbekannte Paketvorlage: ${key}`);
+    }
+
+    const prices = {};
+    const incomingPrices = body.prices && typeof body.prices === 'object' ? body.prices : {};
+    for (const key of requestedPkgs) {
+      const rawVal = incomingPrices[key];
+      const num = rawVal == null || rawVal === '' ? Number(templates[key].defaultPrice) : Number(rawVal);
+      if (!Number.isFinite(num) || num <= 0) {
+        throw new Error(`Ungültiger Preis für Paket "${templates[key].name || key}".`);
+      }
+      prices[key] = round(num);
+    }
+
+    const packageNames = {};
+    if (body.packageNames && typeof body.packageNames === 'object') {
+      for (const [k, v] of Object.entries(body.packageNames)) {
+        const s = String(v || '').trim();
+        if (s) packageNames[k] = s;
+      }
+    }
+
+    const universitiesList = raw.universities.map((u) => ({ ...u }));
+    let uniId = String(body.id || '').trim();
+    const existingIdx = uniId ? universitiesList.findIndex((u) => u.id === uniId) : -1;
+    if (uniId && existingIdx === -1) {
+      throw new Error(`Universität "${uniId}" nicht gefunden.`);
+    }
+    if (!uniId) {
+      const baseSlug = slugifyCatalogKey(shortName || name, 'UNI');
+      uniId = baseSlug;
+      let suffix = 2;
+      while (universitiesList.some((u) => u.id === uniId)) {
+        uniId = `${baseSlug}_${suffix++}`;
+      }
+    }
+
+    const existing = existingIdx >= 0 ? universitiesList[existingIdx] : {};
+    const mergedPackageNames = { ...(existing.packageNames || {}), ...packageNames };
+    const updatedUni = {
+      ...existing,
+      id: uniId,
+      name,
+      shortName,
+      referencePrefix,
+      triggers,
+      keywords,
+      groupLink,
+      packages: requestedPkgs,
+      prices,
+      ...(Object.keys(mergedPackageNames).length ? { packageNames: mergedPackageNames } : {}),
+    };
+    if (!Object.keys(mergedPackageNames).length) delete updatedUni.packageNames;
+
+    if (existingIdx >= 0) universitiesList[existingIdx] = updatedUni;
+    else universitiesList.push(updatedUni);
+
+    const catalog = await saveAndReloadCatalog({
+      packageTemplates: templates,
+      defaultMenuTexts: raw.defaultMenuTexts,
+      universities: universitiesList,
+    });
+
+    // Clear stale manual pricing overrides for this university's packages so catalog edits take immediate effect
+    const overrides = { ...(settings.get('pricingOverrides') || {}) };
+    let overridesChanged = false;
+    const idPrefix = String(updatedUni.packageIdPrefix || uniId);
+    for (const pkgKey of requestedPkgs) {
+      const cId = updatedUni.packageIds?.[pkgKey] || `${idPrefix}_${pkgKey}`;
+      if (Object.prototype.hasOwnProperty.call(overrides, cId)) {
+        delete overrides[cId];
+        overridesChanged = true;
+      }
+    }
+    if (overridesChanged) {
+      settings.set('pricingOverrides', overrides);
+      await db.flush();
+    }
+
+    return { ok: true, universityId: uniId, catalog };
+  }));
+
+  app.post('/api/catalog/university/delete', wrap(async (req) => {
+    const id = String(req.body?.id || '').trim();
+    if (!id) throw new Error('Universitäts-ID fehlt.');
+    const raw = getRawCatalog();
+    if (raw.universities.length <= 1) {
+      throw new Error('Mindestens eine Universität muss aktiv bleiben.');
+    }
+    const nextUnis = raw.universities.filter((u) => u.id !== id);
+    if (nextUnis.length === raw.universities.length) {
+      throw new Error(`Universität "${id}" nicht gefunden.`);
+    }
+    const catalog = await saveAndReloadCatalog({
+      packageTemplates: raw.packageTemplates,
+      defaultMenuTexts: raw.defaultMenuTexts,
+      universities: nextUnis,
+    });
+    return { ok: true, deletedId: id, catalog };
+  }));
+
+  app.post('/api/catalog/package', wrap(async (req) => {
+    const body = req.body || {};
+    const raw = getRawCatalog();
+    const templates = { ...(raw.packageTemplates || {}) };
+
+    const name = String(body.name || '').trim();
+    if (!name) throw new Error('Bitte einen Kurs-/Paketnamen angeben.');
+    const nameEn = String(body.nameEn || '').trim() || name;
+    const note = String(body.note || '').trim();
+    const noteEn = String(body.noteEn || '').trim() || note;
+    const defaultPrice = Number(body.defaultPrice);
+    if (!Number.isFinite(defaultPrice) || defaultPrice <= 0) {
+      throw new Error('Bitte einen gültigen Standardpreis größer 0 angeben.');
+    }
+
+    const type = ['trial', 'full', 'normal'].includes(body.type) ? body.type : 'normal';
+    const isTrial = type === 'trial';
+    const creditsTrial = type === 'full';
+    const grantsGroupAccess = !isTrial;
+
+    let key = String(body.key || '').trim();
+    if (!key) {
+      const baseKey = slugifyCatalogKey(name, 'KURS');
+      key = baseKey;
+      let suffix = 2;
+      while (templates[key]) key = `${baseKey}_${suffix++}`;
+    }
+
+    const prev = templates[key] || {};
+    const nextTpl = {
+      ...prev,
+      name,
+      label: { de: name, en: nameEn },
+      defaultPrice: round(defaultPrice),
+      isTrial,
+      creditsTrial,
+      grantsGroupAccess,
+      keywords: Array.isArray(prev.keywords) ? prev.keywords : [],
+    };
+    if (note) nextTpl.note = { de: note, en: noteEn };
+    else delete nextTpl.note;
+
+    if (isTrial) {
+      nextTpl.texts = prev.texts || {
+        de: {
+          verified: 'Vielen Dank für deine Buchung, du bekommst den Zoom Link bis zu 1h vor dem Termin per PN',
+          reminder: 'Hallo! Dein Probetermin startet um {zeit} Uhr. Hier ist dein Zoom-Link:\n\n{zoomlink}\n\nBis gleich!',
+        },
+        en: {
+          verified: 'Thank you for your booking, you will receive the Zoom link up to 1 hour before the appointment by direct message',
+          reminder: 'Hello! Your trial lesson starts at {zeit}. Here is your Zoom link:\n\n{zoomlink}\n\nSee you soon!',
+        },
+      };
+    } else if (prev.texts && type === 'normal') {
+      delete nextTpl.texts;
+    }
+
+    templates[key] = nextTpl;
+
+    const applyTarget = body.applyToUniversities;
+    const targetIds = applyTarget === 'ALL'
+      ? new Set(raw.universities.map((u) => u.id))
+      : Array.isArray(applyTarget)
+        ? new Set(applyTarget.map((id) => String(id).trim()))
+        : new Set();
+
+    const nextUnis = raw.universities.map((u) => {
+      if (!targetIds.has(u.id)) return u;
+      const pkgs = Array.isArray(u.packages) ? [...u.packages] : [];
+      if (!pkgs.includes(key)) pkgs.push(key);
+      const prices = { ...(u.prices || {}) };
+      if (prices[key] == null) prices[key] = round(defaultPrice);
+      return { ...u, packages: pkgs, prices };
+    });
+
+    const catalog = await saveAndReloadCatalog({
+      packageTemplates: templates,
+      defaultMenuTexts: raw.defaultMenuTexts,
+      universities: nextUnis,
+    });
+    return { ok: true, key, catalog };
+  }));
+
+  app.post('/api/catalog/reset', wrap(async () => {
+    settings.set('catalogData', null);
+    reloadCatalog();
+    await db.flush();
+    return { ok: true, catalog: getRawCatalog() };
   }));
 
   // ---- Chats ----

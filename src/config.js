@@ -132,15 +132,50 @@ function mergeTexts(base = {}, over = {}) {
   });
 }
 
-function loadFromCatalog(filePath) {
-  const raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+function readCatalogOverride() {
+  if (useLegacy) return null;
+  try {
+    const db = require('./storage/db');
+    const row = db.get('settings', 'catalogData');
+    if (!row) return null;
+    const parsed = JSON.parse(row.value);
+    if (!parsed || typeof parsed !== 'object') return null;
+    const rawUnis = Array.isArray(parsed.universities)
+      ? parsed.universities
+      : Object.entries(parsed.universities || {}).map(([id, u]) => ({ id, ...u }));
+    if (!rawUnis.length) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function readBaseCatalog(filePath) {
+  if (!filePath || !fs.existsSync(filePath)) return {};
+  return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+}
+
+function mergeCatalogRaw(baseRaw, overrideRaw) {
+  if (!overrideRaw) return baseRaw;
+  const hasTemplates = overrideRaw.packageTemplates && Object.keys(overrideRaw.packageTemplates).length > 0;
+  return {
+    packageTemplates: hasTemplates ? overrideRaw.packageTemplates : (baseRaw.packageTemplates || {}),
+    defaultMenuTexts: overrideRaw.defaultMenuTexts || baseRaw.defaultMenuTexts || {},
+    universities: overrideRaw.universities || baseRaw.universities || [],
+  };
+}
+
+function loadFromCatalog(filePath, overrideRaw = null) {
+  const baseRaw = readBaseCatalog(filePath);
+  const raw = mergeCatalogRaw(baseRaw, overrideRaw);
+  const label = overrideRaw ? 'dashboard catalog' : filePath;
   const templates = raw.packageTemplates || {};
   const defaultMenuTexts = raw.defaultMenuTexts || {};
   const rawUnis = Array.isArray(raw.universities)
     ? raw.universities
     : Object.entries(raw.universities || {}).map(([id, u]) => ({ id, ...u }));
 
-  if (!rawUnis.length) throw new Error(`${filePath}: no universities configured`);
+  if (!rawUnis.length) throw new Error(`${label}: no universities configured`);
 
   const coachings = [];
   const menus = [];
@@ -370,20 +405,104 @@ function loadFromLegacy() {
 }
 
 const useLegacy = !process.env.CATALOG_FILE && (Boolean(COACHINGS_FILE) || Boolean(MENUS_FILE));
-const loaded = !useLegacy && fs.existsSync(CATALOG_FILE) ? loadFromCatalog(CATALOG_FILE) : loadFromLegacy();
 
-const coachings = loaded.coachings;
-const menus = loaded.menus;
-const universities = loaded.universities;
-
+const coachings = [];
+const menus = [];
+const universities = [];
+const detectableCoachings = [];
 const menuByCoaching = new Map();
 const entryByCoaching = new Map(); // coaching id → { menu, option }
-for (const menu of menus) {
-  for (const o of menu.options) {
-    menuByCoaching.set(o.id, menu);
-    entryByCoaching.set(o.id, Object.freeze({ menu, option: o }));
+let currentSource = 'catalog';
+
+function applyLoaded(next) {
+  coachings.splice(0, coachings.length, ...next.coachings);
+  menus.splice(0, menus.length, ...next.menus);
+  universities.splice(0, universities.length, ...next.universities);
+  menuByCoaching.clear();
+  entryByCoaching.clear();
+  for (const menu of menus) {
+    for (const o of menu.options) {
+      menuByCoaching.set(o.id, menu);
+      entryByCoaching.set(o.id, Object.freeze({ menu, option: o }));
+    }
   }
+  detectableCoachings.splice(0, detectableCoachings.length, ...coachings.filter((c) => !menuByCoaching.has(c.id)));
+  currentSource = next.source;
 }
+
+function loadCurrent() {
+  if (!useLegacy) {
+    const override = readCatalogOverride();
+    if (override || fs.existsSync(CATALOG_FILE)) {
+      return loadFromCatalog(CATALOG_FILE, override);
+    }
+  }
+  return loadFromLegacy();
+}
+
+function reloadCatalog() {
+  const next = loadCurrent();
+  applyLoaded(next);
+  return {
+    source: currentSource,
+    isCustomized: Boolean(!useLegacy && readCatalogOverride()),
+    universities: universities.length,
+    coachings: coachings.length,
+  };
+}
+
+function normalizeRawUniversity(u, fallbackId) {
+  const id = String(u.id || fallbackId || '').trim();
+  return {
+    ...u,
+    id,
+    name: String(u.name || id),
+    shortName: String(u.shortName || u.name || id),
+    referencePrefix: String(u.referencePrefix || u.shortName || u.name || id),
+    triggers: Array.isArray(u.triggers) ? u.triggers.map((t) => String(t).trim()).filter(Boolean) : [],
+    keywords: Array.isArray(u.keywords) ? u.keywords.map((k) => String(k).trim()).filter(Boolean) : [],
+    groupLink: String(u.groupLink || ''),
+    packages: Array.isArray(u.packages) ? [...u.packages] : [],
+    prices: { ...(u.prices || {}) },
+    packageNames: { ...(u.packageNames || {}) },
+  };
+}
+
+function getRawCatalog() {
+  const baseRaw = readBaseCatalog(CATALOG_FILE);
+  const override = !useLegacy ? readCatalogOverride() : null;
+  const raw = mergeCatalogRaw(baseRaw, override);
+  const rawUnis = Array.isArray(raw.universities)
+    ? raw.universities.map((u) => normalizeRawUniversity(u))
+    : Object.entries(raw.universities || {}).map(([id, u]) => normalizeRawUniversity(u, id));
+  return {
+    packageTemplates: JSON.parse(JSON.stringify(raw.packageTemplates || {})),
+    defaultMenuTexts: JSON.parse(JSON.stringify(raw.defaultMenuTexts || baseRaw.defaultMenuTexts || {})),
+    universities: rawUnis,
+    isCustomized: Boolean(override),
+  };
+}
+
+function validateCatalogObject(raw) {
+  const baseRaw = readBaseCatalog(CATALOG_FILE);
+  const built = loadFromCatalog(CATALOG_FILE, raw);
+  const seenTriggers = new Map();
+  for (const u of built.universities) {
+    if (!u.triggers.length) {
+      throw new Error(`Universität "${u.name}" braucht mindestens ein Codewort (Trigger).`);
+    }
+    for (const t of u.triggers) {
+      const owner = seenTriggers.get(t);
+      if (owner && owner !== u.id) {
+        throw new Error(`Codewort "${t}" wird bereits von "${owner}" verwendet.`);
+      }
+      seenTriggers.set(t, u.id);
+    }
+  }
+  return { ...built, defaultMenuTexts: raw.defaultMenuTexts || baseRaw.defaultMenuTexts || {} };
+}
+
+applyLoaded(loadCurrent());
 
 const getCoaching = (id) => coachings.find((c) => c.id === id) || null;
 const getUniversity = (id) => universities.find((u) => u.id === id) || null;
@@ -398,7 +517,9 @@ module.exports = {
   ACCOUNTS,
   CURRENCY,
   TIMEZONE,
-  CATALOG_SOURCE: loaded.source,
+  get CATALOG_SOURCE() {
+    return currentSource;
+  },
   coachings,
   menus,
   universities,
@@ -410,5 +531,8 @@ module.exports = {
   getMenu: (id) => menus.find((m) => m.id === id) || null,
   getBasePrice: (id) => getCoaching(id)?._basePrice ?? null,
   getEffectivePrice: (id) => getCoaching(id)?.price ?? null,
-  detectableCoachings: Object.freeze(coachings.filter((c) => !menuByCoaching.has(c.id))),
+  detectableCoachings,
+  reloadCatalog,
+  getRawCatalog,
+  validateCatalogObject,
 };

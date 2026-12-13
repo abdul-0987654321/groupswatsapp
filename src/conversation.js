@@ -99,7 +99,7 @@ function endStaleBooking(customer) {
  * With coachings that have keywords, the bot is the front door of the business and greets
  * whoever writes, which is the behaviour those setups want.
  */
-const TRIGGER_ONLY = detectableCoachings.length === 0;
+const isTriggerOnly = () => detectableCoachings.length === 0;
 
 /** Messages that carry nothing a customer "said" (reactions, receipts, protocol updates). */
 function isSilent(m) {
@@ -286,7 +286,7 @@ async function handleMessage(msg) {
    */
   if (bookingExpired(customer)) endStaleBooking(customer);
 
-  if (TRIGGER_ONLY && !trigger && !ACTIVE_STAGES.includes(customer.stage)) {
+  if (isTriggerOnly() && !trigger && !ACTIVE_STAGES.includes(customer.stage)) {
     log.info(`No reply to ${customer.phone || customer.jid} (stage ${customer.stage}, no trigger) — left unread for the owner.`);
     return false;
   }

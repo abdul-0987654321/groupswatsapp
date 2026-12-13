@@ -180,18 +180,22 @@ function daysBetween(a, b) {
  * Sender name from the receipt; if missing, guessed from the reference text
  * ("Probetermin, Anna Schwarz, Biochemie", "Package 4, NAME", "Name + Biochemie").
  */
-const REFERENCE_NOISE = new Set([
+const BASE_REFERENCE_NOISE = new Set([
   'probetermin', 'termin', 'biochemie', 'package', 'paket', 'coaching', 'coachings', 'datum', 'uhr', 'zahlung', 'fuer', 'for',
   'und', 'and', 'mein', 'name', 'von', 'überweisung', 'ueberweisung', 'gebuehr', 'kurs', 'gruppe', 'plus',
-  ...coachings.flatMap((c) => [...normName(c.name), ...c.keywords]),
 ]);
+function isReferenceNoise(word) {
+  const lower = normName(word).join('');
+  if (!lower || BASE_REFERENCE_NOISE.has(lower)) return true;
+  return coachings.some((c) => normName(c.name).includes(lower) || c.keywords.includes(lower));
+}
 function senderFromReference(reference) {
   if (!reference) return null;
   const parts = String(reference).split(/[,+;|\n]|\s-\s/).map((p) => p.trim()).filter(Boolean);
   const candidates = parts
     .map((p) =>
       p.split(/\s+/)
-        .filter((w) => /^[A-Za-zÀ-ÿ'-]{2,}$/.test(w) && !REFERENCE_NOISE.has(normName(w).join('')))
+        .filter((w) => /^[A-Za-zÀ-ÿ'-]{2,}$/.test(w) && !isReferenceNoise(w))
         .join(' ')
     )
     .filter((p) => p.split(' ').length >= 2 && p.split(' ').length <= 5);

@@ -173,6 +173,7 @@ async function boot() {
     }
   }
 
+  require('./config').reloadCatalog();
   conversation.attach(bot);
   require('./zoom-reminder').start();
   selfPing = startSelfPing();

@@ -65,11 +65,93 @@
     <p class="muted" style="margin-bottom:0;font-size:13px">Passwort vergessen? Im Google Sheet im Tab <b>settings</b> die Zeile <b>dashboardPassword</b> löschen und den Dienst neu starten – dann gilt wieder das Start-Passwort (DASHBOARD_PASSWORD bei Render).</p>
   </div>
 
+  <div class="card" id="catalogCard">
+    <div class="uni-header" style="margin-bottom:8px">
+      <h2>🎓 Universitäten, Codewörter &amp; Kurse</h2>
+      <div class="row">
+        <button type="button" class="primary" id="newUniBtn">+ Neue Universität hinzufügen</button>
+        <button type="button" id="newPkgBtn">+ Neuen Kurs / Pakettyp hinzufügen</button>
+      </div>
+    </div>
+    <p class="muted" style="margin-top:0">Lege hier neue Universitäten, Codewörter (z. B. 291), Gruppenlinks, Kurse und Preise direkt im Dashboard an. Änderungen werden dauerhaft gespeichert und gelten sofort für den WhatsApp-Bot.</p>
+
+    <div id="uniFormBox" hidden style="border:1px solid var(--border);border-radius:10px;padding:16px;margin-bottom:16px;background:#fafbfc">
+      <h3 style="margin:0 0 10px" id="uniFormTitle">Neue Universität anlegen</h3>
+      <form id="uniForm" autocomplete="off">
+        <input type="hidden" id="uniEditId">
+        <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr));margin-bottom:8px">
+          <div>
+            <label class="field" for="uniName">Name der Universität / des Fachs</label>
+            <input type="text" id="uniName" placeholder="z. B. Biochemie Uni Berlin" required>
+          </div>
+          <div>
+            <label class="field" for="uniShortName">Kurzname (für Tab &amp; Pakete)</label>
+            <input type="text" id="uniShortName" placeholder="z. B. Berlin (optional)">
+          </div>
+          <div>
+            <label class="field" for="uniTriggers">Codewort(e) (mit Komma trennen)</label>
+            <input type="text" id="uniTriggers" placeholder="z. B. 291" required>
+          </div>
+        </div>
+        <label class="field" for="uniGroupLink">WhatsApp-Gruppenlink (für freigeschaltete Pakete)</label>
+        <input type="url" id="uniGroupLink" placeholder="https://chat.whatsapp.com/…" style="max-width:640px">
+        <label class="field">Aktive Pakete &amp; Preise für diese Universität</label>
+        <div id="uniPkgChoices" class="stack" style="gap:8px"></div>
+        <div class="row" style="margin-top:14px">
+          <button type="submit" class="primary">Universität speichern</button>
+          <button type="button" id="cancelUniForm">Abbrechen</button>
+        </div>
+      </form>
+    </div>
+
+    <div id="pkgFormBox" hidden style="border:1px solid var(--border);border-radius:10px;padding:16px;margin-bottom:16px;background:#fafbfc">
+      <h3 style="margin:0 0 10px">Neuen Kurs / Pakettyp anlegen</h3>
+      <form id="pkgForm" autocomplete="off">
+        <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(210px,1fr));margin-bottom:8px">
+          <div>
+            <label class="field" for="pkgName">Kurs- / Paketname (Deutsch)</label>
+            <input type="text" id="pkgName" placeholder="z. B. Intensiv-Crashkurs" required>
+          </div>
+          <div>
+            <label class="field" for="pkgNameEn">Name auf Englisch (optional)</label>
+            <input type="text" id="pkgNameEn" placeholder="z. B. Intensive crash course">
+          </div>
+          <div>
+            <label class="field" for="pkgPrice">Standardpreis (€)</label>
+            <input type="number" step="0.01" min="0.01" id="pkgPrice" placeholder="z. B. 75" required>
+          </div>
+          <div>
+            <label class="field" for="pkgType">Pakettyp</label>
+            <select id="pkgType">
+              <option value="normal">Standard-Paket (mit Gruppenlink)</option>
+              <option value="full">Komplettpaket (rechnet Probestunde an)</option>
+              <option value="trial">Probestunde (Zoom-Link per PN, wird angerechnet)</option>
+            </select>
+          </div>
+        </div>
+        <label class="field" for="pkgNote">Kurze Zusatzinfo im WhatsApp-Menü (optional)</label>
+        <input type="text" id="pkgNote" placeholder="z. B. inkl. Altklausuren und Übungsblätter" style="max-width:520px">
+        <label class="field">Zu bestehenden Universitäten hinzufügen</label>
+        <div id="pkgUniTargets" class="row"></div>
+        <div class="row" style="margin-top:14px">
+          <button type="submit" class="primary">Kurs speichern</button>
+          <button type="button" id="cancelPkgForm">Abbrechen</button>
+        </div>
+      </form>
+    </div>
+
+    <div id="catalogUniList" class="table-wrap"><p class="muted">Lade…</p></div>
+    <div class="row" style="margin-top:12px" id="catalogResetRow" hidden>
+      <button type="button" id="resetCatalogBtn">Auf Standard-Konfiguration zurücksetzen</button>
+      <span class="muted" style="font-size:13px">Dashboard-Anpassungen aktiv</span>
+    </div>
+  </div>
+
   <div class="card">
     <h2>💶 Zahlungsdaten &amp; zentrale Preise</h2>
     <div id="payInfo" class="muted">Lade…</div>
     <div id="pricingEditor" style="margin-top:16px"></div>
-    <p class="muted" style="margin-bottom:0;font-size:13px">Neue Universitäten, Codewörter, Kurse und Standardpreise stehen zentral in <b>config/catalog.json</b>, die Bankdaten in <b>config/payment.json</b>. Im Live-Modus kannst du Preise hier zusätzlich direkt ohne Code-Änderung anpassen.</p>
+    <p class="muted" style="margin-bottom:0;font-size:13px">Preise, Universitäten, Codewörter und Kurse können oben direkt im Dashboard verwaltet oder zentral in <b>config/catalog.json</b> gepflegt werden; die Bankdaten stehen in <b>config/payment.json</b>.</p>
   </div>
 </main>
 <script src="/app.js"></script>
@@ -157,8 +239,174 @@ async function load() {
       <dt>Konto (sehen die Kunden)</dt><dd>${esc(d.account.recipient)} · ${esc(d.account.account)}${d.account.bankName ? ' · ' + esc(d.account.bankName) : ''}</dd>
       ${acc.length > 1 ? `<dt>Ebenfalls akzeptiert</dt><dd>${acc.slice(1).map((a) => `${esc(a.recipient)} · ${esc(a.account)}${a.bankName ? ' · ' + esc(a.bankName) : ''}`).join('<br>')}</dd>` : ''}
     </dl>`;
+  await loadCatalog();
   await loadPricing();
 }
+
+let catalogState = null;
+
+function openUniForm(uni) {
+  document.getElementById('pkgFormBox').hidden = true;
+  document.getElementById('uniFormBox').hidden = false;
+  document.getElementById('uniFormTitle').textContent = uni ? `Universität bearbeiten (${uni.name})` : 'Neue Universität anlegen';
+  document.getElementById('uniEditId').value = uni ? uni.id : '';
+  document.getElementById('uniName').value = uni ? uni.name : '';
+  document.getElementById('uniShortName').value = uni ? uni.shortName : '';
+  document.getElementById('uniTriggers').value = uni ? (uni.triggers || []).join(', ') : '';
+  document.getElementById('uniGroupLink').value = uni ? (uni.groupLink || '') : '';
+
+  const templates = catalogState?.packageTemplates || {};
+  const activeSet = new Set(uni ? (uni.packages || []) : Object.keys(templates));
+  const box = document.getElementById('uniPkgChoices');
+  box.innerHTML = Object.entries(templates).map(([key, tpl]) => {
+    const checked = activeSet.has(key);
+    const val = uni && uni.prices?.[key] != null ? uni.prices[key] : tpl.defaultPrice;
+    const tag = tpl.isTrial ? 'Probestunde' : tpl.creditsTrial ? 'Komplettpaket' : 'Paket';
+    return `
+      <div class="row" style="justify-content:space-between;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:#fff">
+        <label class="check" style="margin:0;flex:1">
+          <input type="checkbox" class="uni-pkg-chk" value="${esc(key)}" ${checked ? 'checked' : ''}>
+          <span><b>${esc(tpl.name || key)}</b> <span class="pill" style="margin-left:6px">${tag}</span></span>
+        </label>
+        <div class="row" style="gap:6px">
+          <span class="muted" style="font-size:13px">€</span>
+          <input type="number" step="0.01" min="0.01" class="pricing-input uni-pkg-price" data-key="${esc(key)}" value="${esc(val)}">
+        </div>
+      </div>`;
+  }).join('');
+}
+
+function openPkgForm() {
+  document.getElementById('uniFormBox').hidden = true;
+  document.getElementById('pkgFormBox').hidden = false;
+  document.getElementById('pkgForm').reset();
+  const box = document.getElementById('pkgUniTargets');
+  box.innerHTML = (catalogState?.universities || []).map((u) => `
+    <label class="check" style="margin:0 12px 0 0">
+      <input type="checkbox" class="pkg-uni-chk" value="${esc(u.id)}" checked>
+      <span>${esc(u.shortName || u.name)} (${esc((u.triggers || []).join(', '))})</span>
+    </label>`).join('');
+}
+
+async function loadCatalog() {
+  catalogState = await api('/api/catalog');
+  const templates = catalogState.packageTemplates || {};
+  const unis = catalogState.universities || [];
+  document.getElementById('catalogResetRow').hidden = !catalogState.isCustomized;
+  document.getElementById('catalogUniList').innerHTML = `
+    <table>
+      <thead><tr><th>Universität / Fach</th><th>Codewort</th><th>Aktive Pakete &amp; Preise</th><th>Gruppenlink</th><th></th></tr></thead>
+      <tbody>${unis.map((u) => `
+        <tr>
+          <td><b>${esc(u.name)}</b><div class="muted" style="font-size:12px">${esc(u.shortName)} · ID: ${esc(u.id)}</div></td>
+          <td><span class="pill" style="background:var(--accent-soft);color:var(--accent-dark)">${esc((u.triggers || []).join(', '))}</span></td>
+          <td style="white-space:normal">${(u.packages || []).map((k) => {
+            const tpl = templates[k] || {};
+            const pr = u.prices?.[k] != null ? u.prices[k] : tpl.defaultPrice;
+            return `<span class="pill" style="margin:2px 4px 2px 0">${esc(tpl.name || k)}: ${pr != null ? esc(pr) + ' €' : '–'}</span>`;
+          }).join('')}</td>
+          <td>${u.groupLink ? '<span class="pill green">eingetragen</span>' : '<span class="muted">–</span>'}</td>
+          <td style="text-align:right">
+            <div class="row" style="justify-content:flex-end;flex-wrap:nowrap">
+              <button type="button" class="edit-uni-btn" data-id="${esc(u.id)}">Bearbeiten</button>
+              ${unis.length > 1 ? `<button type="button" class="danger del-uni-btn" data-id="${esc(u.id)}">Löschen</button>` : ''}
+            </div>
+          </td>
+        </tr>`).join('')}</tbody>
+    </table>`;
+
+  document.querySelectorAll('.edit-uni-btn').forEach((btn) => {
+    btn.onclick = () => {
+      const uni = unis.find((u) => u.id === btn.dataset.id);
+      if (uni) openUniForm(uni);
+    };
+  });
+  document.querySelectorAll('.del-uni-btn').forEach((btn) => {
+    btn.onclick = async () => {
+      const uni = unis.find((u) => u.id === btn.dataset.id);
+      if (!uni) return;
+      if (!(await ui.confirm(`Universität "${uni.name}" (${uni.triggers.join(', ')}) wirklich entfernen? Bestehende Zahlungsdaten bleiben erhalten.`))) return;
+      try {
+        await api('/api/catalog/university/delete', { method: 'POST', body: JSON.stringify({ id: uni.id }) });
+        ui.toast('Universität entfernt.', 'ok');
+        await loadCatalog();
+        await loadPricing();
+        window.refreshSummary?.();
+      } catch (e) { ui.toast(e.message, 'err', 7000); }
+    };
+  });
+}
+
+document.getElementById('newUniBtn').onclick = () => openUniForm(null);
+document.getElementById('cancelUniForm').onclick = () => { document.getElementById('uniFormBox').hidden = true; };
+document.getElementById('newPkgBtn').onclick = () => openPkgForm();
+document.getElementById('cancelPkgForm').onclick = () => { document.getElementById('pkgFormBox').hidden = true; };
+
+document.getElementById('uniForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const packages = [];
+  const prices = {};
+  document.querySelectorAll('.uni-pkg-chk').forEach((chk) => {
+    if (!chk.checked) return;
+    packages.push(chk.value);
+    const inp = document.querySelector(`.uni-pkg-price[data-key="${chk.value}"]`);
+    if (inp) prices[chk.value] = Number(inp.value);
+  });
+  try {
+    await api('/api/catalog/university', {
+      method: 'POST',
+      body: JSON.stringify({
+        id: document.getElementById('uniEditId').value || undefined,
+        name: document.getElementById('uniName').value.trim(),
+        shortName: document.getElementById('uniShortName').value.trim(),
+        triggers: document.getElementById('uniTriggers').value.trim(),
+        groupLink: document.getElementById('uniGroupLink').value.trim(),
+        packages,
+        prices,
+      }),
+    });
+    document.getElementById('uniFormBox').hidden = true;
+    ui.toast('Universität gespeichert – Codewort ist ab sofort auf WhatsApp aktiv!', 'ok', 6000);
+    await loadCatalog();
+    await loadPricing();
+    window.refreshSummary?.();
+  } catch (err) { ui.toast(err.message, 'err', 7000); }
+};
+
+document.getElementById('pkgForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const applyToUniversities = [];
+  document.querySelectorAll('.pkg-uni-chk:checked').forEach((chk) => applyToUniversities.push(chk.value));
+  try {
+    await api('/api/catalog/package', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: document.getElementById('pkgName').value.trim(),
+        nameEn: document.getElementById('pkgNameEn').value.trim(),
+        defaultPrice: Number(document.getElementById('pkgPrice').value),
+        type: document.getElementById('pkgType').value,
+        note: document.getElementById('pkgNote').value.trim(),
+        applyToUniversities,
+      }),
+    });
+    document.getElementById('pkgFormBox').hidden = true;
+    ui.toast('Neuer Kurs gespeichert – sofort im WhatsApp-Menü & Dashboard sichtbar!', 'ok', 6000);
+    await loadCatalog();
+    await loadPricing();
+    window.refreshSummary?.();
+  } catch (err) { ui.toast(err.message, 'err', 7000); }
+};
+
+document.getElementById('resetCatalogBtn').onclick = async () => {
+  if (!(await ui.confirm('Alle im Dashboard erstellten Universitäten und Kurse verwerfen und zur Standard-Konfiguration (config/catalog.json) zurückkehren?'))) return;
+  try {
+    await api('/api/catalog/reset', { method: 'POST', body: '{}' });
+    ui.toast('Standard-Konfiguration wiederhergestellt.', 'ok');
+    await loadCatalog();
+    await loadPricing();
+    window.refreshSummary?.();
+  } catch (e) { ui.toast(e.message, 'err', 7000); }
+};
 
 document.getElementById('saveAlerts').onclick = () =>
   save({
