@@ -13,8 +13,8 @@ const log = require('./log');
 const COMPOUND_SUFFIXES = ['coaching', 'coachings', 'kurs', 'gruppe', 'paket', 'programm', 's'];
 // Messages that are only a greeting never need the AI.
 const GREETINGS = new Set([
-  'hallo', 'hi', 'hey', 'hello', 'moin', 'servus', 'guten', 'tag', 'morgen', 'abend', 'abends', 'gruss', 'gott',
-  'gruezi', 'salam', 'selam', 'na', 'yo', 'info', 'infos', 'frage', 'start', 'ok', 'okay', 'danke', 'bitte',
+  'hallo', 'halo', 'hi', 'hy', 'hey', 'hello', 'helo', 'moin', 'servus', 'guten', 'tag', 'morgen', 'abend', 'abends', 'gruss', 'gott',
+  'gruezi', 'salam', 'selam', 'assalam', 'alaikum', 'wa', 'walaikum', 'na', 'yo', 'hola', 'there', 'info', 'infos', 'frage', 'start', 'ok', 'okay', 'danke', 'bitte',
   'good', 'morning', 'evening', 'afternoon', 'thanks', 'thank', 'you', 'please', 'question', 'hiya', 'greetings',
 ]);
 
@@ -104,9 +104,12 @@ function isOnlyThanks(text) {
   return toks.length > 0 && toks.every((t) => THANKS_WORDS.has(t));
 }
 
+function isGreetingWord(t) {
+  return GREETINGS.has(t) || /^(h+i+|h+e+y+|h+a+l+o+|h+e+l+o+|s+a+l+a+m+)$/.test(t);
+}
 function isOnlyGreeting(text) {
   const toks = tokens(text);
-  return toks.length === 0 || toks.every((t) => GREETINGS.has(t));
+  return toks.length === 0 || toks.every(isGreetingWord);
 }
 
 async function askAI(text) {

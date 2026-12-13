@@ -132,3 +132,20 @@ test('a paused bot answers nobody and reads nothing, even with the code', async 
   assert.deepStrictEqual(h.readChats, []);
   require('../../src/settings').set('botEnabled', true);
 });
+
+test('greetings like hi/hello/hallo stay completely silent even if customer previously opened the 812 menu', async () => {
+  const h = await harness();
+  const jid = h.phoneJid(10);
+  await h.say(h.textMsg(jid, '812')); // customer now in ask_package
+  const readAfterTrigger = h.readChats.length;
+
+  for (const greet of ['hi', 'Hello', 'Hallo', 'Heyyy', 'Salam']) {
+    assert.deepStrictEqual(await h.say(h.textMsg(jid, greet)), [], `greeting "${greet}" must get no reply in ask_package`);
+  }
+  assert.strictEqual(h.readChats.length, readAfterTrigger, 'greetings must stay unread');
+
+  await h.say(h.textMsg(jid, '2')); // customer now in awaiting_screenshot
+  const readAfterPkg = h.readChats.length;
+  assert.deepStrictEqual(await h.say(h.textMsg(jid, 'hi')), [], 'greeting "hi" must get no reply in awaiting_screenshot either');
+  assert.strictEqual(h.readChats.length, readAfterPkg);
+});

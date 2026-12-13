@@ -290,6 +290,10 @@ async function handleMessage(msg) {
     log.info(`No reply to ${customer.phone || customer.jid} (stage ${customer.stage}, no trigger) — left unread for the owner.`);
     return false;
   }
+  if (isTriggerOnly() && !trigger && !media && customer.stage !== STAGES.IN_REVIEW && isOnlyGreeting(text)) {
+    log.info(`No reply to ${customer.phone || customer.jid} (stage ${customer.stage}, greeting only) — left unread for the owner.`);
+    return false;
+  }
   await markRead(msg);
 
   if (trigger) return startMenu(customer, trigger);
