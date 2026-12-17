@@ -155,6 +155,7 @@ async function openPayment(id, onChange) {
   const p = d.payment;
   const e = p.extracted || {};
   const bal = d.balance;
+  const inv = d.invoice;
   const shot = !p.hasScreenshot ? '<p class="muted">Kein Screenshot gespeichert.</p>'
     : p.mimeType === 'application/pdf'
       ? `<iframe src="/api/payments/${encodeURIComponent(p.id)}/screenshot" title="Beleg"></iframe><p><a href="/api/payments/${encodeURIComponent(p.id)}/screenshot" target="_blank">PDF öffnen</a></p>`
@@ -169,6 +170,12 @@ async function openPayment(id, onChange) {
   }
   if (['NEEDS_REVIEW', 'SUPERSEDED'].includes(p.status)) actions.push('<button class="danger" data-act="reject">Ablehnen</button>');
   if (p.status === 'VERIFIED') actions.push('<button data-act="resend-link">Link erneut senden</button>');
+  if (inv) {
+    actions.push(`<a class="btn" href="/api/invoices/${encodeURIComponent(inv.id)}/pdf" target="_blank">📄 Rechnung ${esc(inv.invoiceNumber)}</a>`);
+    actions.push(`<button type="button" data-act="resend-invoice" data-inv="${esc(inv.id)}">Rechnung per WhatsApp senden</button>`);
+  } else if (p.status === 'VERIFIED') {
+    actions.push('<button type="button" data-act="create-invoice">PDF-Rechnung erstellen &amp; senden</button>');
+  }
 
   bg.querySelector('.modal').innerHTML = `
     <button class="close" aria-label="Schließen">×</button>
@@ -186,6 +193,7 @@ async function openPayment(id, onChange) {
           ${kv('Bezahlt gesamt', euro(bal.totalPaid, p.currency))}
           ${kv('Noch offen', euro(bal.remainingAmount, p.currency))}
           <dt>Zahlungsstatus</dt><dd>${participantStatusPill(bal.paymentStatus)}</dd>
+          ${inv ? `<dt>Rechnung</dt><dd><a href="/api/invoices/${encodeURIComponent(inv.id)}/pdf" target="_blank">${esc(inv.invoiceNumber)}</a> (${inv.deliveryStatus === 'sent' ? 'gesendet' : inv.deliveryStatus === 'failed' ? 'Versand fehlgeschlagen' : 'ausstehend'})</dd>` : ''}
         </dl></div>` : ''}
         <div class="card"><h2>Erkannte Daten</h2><dl class="kv">
           ${kv('Zahlungsbeleg', e.isPaymentReceipt === undefined ? null : e.isPaymentReceipt ? 'ja' : 'nein')}
@@ -209,6 +217,24 @@ async function openPayment(id, onChange) {
   bg.querySelectorAll('[data-open]').forEach((a) => a.addEventListener('click', (ev) => { ev.preventDefault(); if (a.dataset.open === p.id) return; close(); openPayment(a.dataset.open, onChange); }));
   bg.querySelectorAll('[data-act]').forEach((btn) => btn.addEventListener('click', async () => {
     const act = btn.dataset.act;
+    if (act === 'resend-invoice' || act === 'create-invoice') {
+      const label = act === 'resend-invoice' ? `PDF-Rechnung ${btn.dataset.inv} per WhatsApp senden?` : 'PDF-Rechnung erstellen und per WhatsApp senden?';
+      if (!(await ui.confirm(label))) return;
+      bg.querySelectorAll('[data-act]').forEach((b) => (b.disabled = true));
+      try {
+        const res = act === 'resend-invoice'
+          ? await api(`/api/invoices/${encodeURIComponent(btn.dataset.inv)}/resend`, { method: 'POST', body: '{}' })
+          : await api(`/api/payments/${encodeURIComponent(p.id)}/invoice`, { method: 'POST', body: JSON.stringify({ sendWhatsApp: true }) });
+        ui.toast(`Rechnung ${res.invoice.invoiceNumber} per WhatsApp gesendet.`, 'ok');
+        close();
+        openPayment(p.id, onChange);
+        onChange && onChange();
+      } catch (err) {
+        ui.toast(err.message, 'err', 8000);
+        bg.querySelectorAll('[data-act]').forEach((b) => (b.disabled = false));
+      }
+      return;
+    }
     const isFull = act === 'approve-full';
     const endpoint = isFull ? 'approve' : act;
     const question = {

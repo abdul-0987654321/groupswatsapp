@@ -10,6 +10,7 @@ const path = require('path');
 const { coachings, universities, getCoaching, getUniversity, getMenuEntry, reloadCatalog, getRawCatalog, validateCatalogObject, CURRENCY, MODE, TIMEZONE } = require('./config');
 const payments = require('./payments');
 const participants = require('./participants');
+const invoices = require('./invoices');
 const customers = require('./customers');
 const conversation = require('./conversation');
 const db = require('./storage/db');
@@ -95,7 +96,36 @@ function universityStats(universityId) {
     revenueMonth: round(confirmed.filter((p) => monthOf(p) === thisMonth).reduce((s, p) => s + effectivePaidOf(p), 0)),
     openAmount,
     openReviews: uniPayments.filter((p) => p.status === STATUS.NEEDS_REVIEW).length,
+    invoiceCount: invoices.forUniversity(universityId).length,
     packages,
+  };
+}
+
+function invoiceSummary(inv) {
+  if (!inv) return null;
+  return {
+    id: inv.id,
+    invoiceNumber: inv.invoiceNumber,
+    universityId: inv.universityId,
+    universityName: inv.universityName || getUniversity(inv.universityId)?.name || inv.universityId,
+    codeword: inv.codeword || '',
+    participantId: inv.participantId || '',
+    customerId: inv.customerId || '',
+    customerName: inv.customerName || '',
+    phone: inv.phone || '',
+    coachingId: inv.coachingId,
+    packageName: inv.packageName || '',
+    packagePrice: inv.packagePrice,
+    trialCredited: inv.trialCredited || 0,
+    directPaid: inv.directPaid || 0,
+    totalPaid: inv.totalPaid,
+    currency: inv.currency || CURRENCY,
+    status: inv.status || 'PAID',
+    issuedAt: inv.issuedAt,
+    deliveryStatus: inv.deliveryStatus || 'pending',
+    deliveredAt: inv.deliveredAt || null,
+    deliveryError: inv.deliveryError || null,
+    paymentId: inv.paymentId || null,
   };
 }
 
@@ -103,6 +133,7 @@ function participantRow(pt) {
   const uniPayments = payments.forCustomer(pt.jid, pt.universityId);
   const latestPayment = uniPayments.find((p) => p.status !== STATUS.SUPERSEDED) || uniPayments[0] || null;
   const st = PARTICIPANT_STATUS_INFO[pt.paymentStatus] || PARTICIPANT_STATUS_INFO.OPEN;
+  const inv = invoices.findForParticipantPackage(pt.universityId, pt.jid, pt.coachingId);
   return {
     key: pt.key,
     id: pt.id,
@@ -127,6 +158,7 @@ function participantRow(pt) {
     pendingReviewAmount: pt.pendingReviewAmount || 0,
     ownedPackages: pt.ownedPackages || [],
     latestPaymentId: latestPayment?.id || null,
+    invoice: invoiceSummary(inv),
     updatedAt: pt.updatedAt,
   };
 }
@@ -184,6 +216,7 @@ function mount(app) {
   app.get('/uni/:id', page('index.html'));
   app.get('/kategorie/:id', page('kategorie.html'));
   app.get('/pruefungen', page('pruefungen.html'));
+  app.get('/rechnungen', page('rechnungen.html'));
   app.get('/chats', page('chats.html'));
 
   app.use('/api', (req, res, next) => {
@@ -270,6 +303,7 @@ function mount(app) {
         revenueMonth: sum('revenueMonth'),
         openAmount: sum('openAmount'),
         openReviews: sum('openReviews'),
+        invoiceCount: sum('invoiceCount'),
       },
       universities: uniSummaries,
       categories,
@@ -301,6 +335,7 @@ function mount(app) {
       packages: stats.packages,
       participants: uniParticipants,
       rows: uniRows,
+      invoices: invoices.forUniversity(uni.id).map(invoiceSummary),
     };
   }));
 
@@ -411,6 +446,7 @@ function mount(app) {
       },
       balance: bal,
       participant: pt ? participantRow(pt) : null,
+      invoice: invoiceSummary(invoices.findForPayment(p.id)),
       customer: c ? { id: c.id, name: customers.displayName(c), pushName: c.pushName, phone: c.phone, stage: c.stage, createdAt: c.createdAt } : null,
       otherPayments: payments.forCustomer(p.jid, uniId).filter((x) => x.id !== p.id).map(row),
       chat: customers.chatHistory(p.jid).slice(-200).map(chatView),
@@ -439,6 +475,57 @@ function mount(app) {
   ));
   app.post('/api/payments/:id/reject', wrap((req) => conversation.rejectPayment(req.params.id)));
   app.post('/api/payments/:id/resend-link', wrap((req) => conversation.resendLink(req.params.id)));
+
+  // ---- PDF Invoices / Rechnungen ----
+  app.get('/api/invoices', wrap((req) => {
+    const uniFilter = req.query.universityId || '';
+    const allInvoices = invoices.all();
+    const uniCounts = {};
+    for (const u of universities) uniCounts[u.id] = 0;
+    for (const inv of allInvoices) {
+      if (inv.universityId in uniCounts) uniCounts[inv.universityId]++;
+    }
+    const rows = (uniFilter ? allInvoices.filter((inv) => inv.universityId === uniFilter) : allInvoices).map(invoiceSummary);
+    return {
+      ok: true,
+      universities: universities.map((u) => ({
+        id: u.id,
+        name: u.name,
+        shortName: u.shortName,
+        triggers: u.triggers,
+        invoiceCount: uniCounts[u.id] || 0,
+      })),
+      totalInvoices: allInvoices.length,
+      rows,
+    };
+  }));
+
+  app.get('/api/invoices/:id/pdf', async (req, res) => {
+    const inv = invoices.get(req.params.id);
+    if (!inv) return res.status(404).send('Rechnung nicht gefunden');
+    try {
+      const buf = await invoices.getPdfBuffer(inv);
+      const disp = req.query.download === '1' ? 'attachment' : 'inline';
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `${disp}; filename="${inv.invoiceNumber}.pdf"`);
+      res.setHeader('Cache-Control', 'private, no-cache');
+      res.send(buf);
+    } catch (err) {
+      res.status(500).send(`PDF konnte nicht erstellt werden: ${err.message}`);
+    }
+  });
+
+  app.post('/api/invoices/:id/resend', wrap(async (req) => {
+    const inv = await conversation.resendInvoice(req.params.id);
+    return { ok: true, invoice: invoiceSummary(inv) };
+  }));
+
+  app.post('/api/payments/:id/invoice', wrap(async (req) => {
+    const { created, invoice } = await conversation.generatePaymentInvoice(req.params.id, {
+      sendWhatsApp: Boolean(req.body?.sendWhatsApp),
+    });
+    return { ok: true, created, invoice: invoiceSummary(invoice) };
+  }));
 
   /** Central pricing API: view and dynamically update prices per university/course. */
   app.get('/api/pricing', wrap(() => {

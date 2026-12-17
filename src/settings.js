@@ -12,6 +12,16 @@ const DEFAULTS = {
   pricingOverrides: {},
   // Dashboard-managed universities, codewords, courses/packages (overrides config/catalog.json when set)
   catalogData: null,
+  // Configurable business header & footer for automatic PDF invoices
+  invoiceConfig: {
+    companyName: 'Coaching Nachhilfe',
+    address: '',
+    email: '',
+    taxNote: 'Zahlungsbestätigung / Rechnung über gebuchte Nachhilfeleistungen.',
+    footerText: 'Vielen Dank für deine Buchung und viel Erfolg!',
+    invoicePrefix: 'INV',
+    logoDataUrl: '',
+  },
 };
 
 // Validators return the cleaned value or throw.
@@ -31,8 +41,16 @@ const VALIDATE = {
     return [...new Set(list)];
   },
   botEnabled: (v) => Boolean(v), // false = bot paused: messages are saved, but no replies
-  // last used customer/payment/participant numbers, so a number is never given out twice (even after deleting)
-  counters: (v) => ({ K: Number(v?.K) || 0, Z: Number(v?.Z) || 0, P: Number(v?.P) || 0 }),
+  // last used customer/payment/participant/invoice numbers, so a number is never given out twice (even after deleting)
+  counters: (v) => {
+    const invByYear = {};
+    if (v?.invByYear && typeof v.invByYear === 'object') {
+      for (const [yr, n] of Object.entries(v.invByYear)) {
+        if (/^\d{4}$/.test(yr)) invByYear[yr] = Math.max(0, Number(n) || 0);
+      }
+    }
+    return { K: Number(v?.K) || 0, Z: Number(v?.Z) || 0, P: Number(v?.P) || 0, invByYear };
+  },
   // salted scrypt hash, written only by auth.changePassword (never via the public settings API)
   dashboardPassword: (v) => {
     if (!v || typeof v.salt !== 'string' || typeof v.hash !== 'string') throw new Error('Ungültiges Passwort-Format');
@@ -71,6 +89,31 @@ const VALIDATE = {
     if (typeof v !== 'object' || Array.isArray(v)) throw new Error('Ungültige Katalog-Daten');
     return v;
   },
+  invoiceConfig: (v) => {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('Ungültige Rechnungseinstellungen');
+    const prev = get('invoiceConfig') || DEFAULTS.invoiceConfig;
+    const prefix = String(v.invoicePrefix ?? prev.invoicePrefix ?? 'INV')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9_-]/g, '')
+      .slice(0, 12) || 'INV';
+    const logoRaw = v.logoDataUrl !== undefined ? String(v.logoDataUrl || '').trim() : (prev.logoDataUrl || '');
+    if (logoRaw && !/^data:image\/(png|jpeg|jpg);base64,[A-Za-z0-9+/=]+$/i.test(logoRaw)) {
+      throw new Error('Logo muss eine PNG- oder JPEG-Bilddatei sein.');
+    }
+    if (logoRaw.length > 300000) {
+      throw new Error('Logo-Datei ist zu groß (bitte maximal ~200 KB verwenden).');
+    }
+    return {
+      companyName: String(v.companyName ?? prev.companyName ?? 'Coaching Nachhilfe').trim().slice(0, 120) || 'Coaching Nachhilfe',
+      address: String(v.address ?? prev.address ?? '').trim().slice(0, 400),
+      email: String(v.email ?? prev.email ?? '').trim().slice(0, 120),
+      taxNote: String(v.taxNote ?? prev.taxNote ?? '').trim().slice(0, 400),
+      footerText: String(v.footerText ?? prev.footerText ?? '').trim().slice(0, 300),
+      invoicePrefix: prefix,
+      logoDataUrl: logoRaw,
+    };
+  },
 };
 
 function get(key) {
@@ -86,7 +129,7 @@ function set(key, value) {
 }
 
 // Settings the dashboard may read and change through /api/settings.
-const PUBLIC = ['botEnabled', 'botLanguage', 'adminNumbers', 'alertOnReview', 'alertOnVerified', 'zoomLink', 'zoomMeetingAt', 'pricingOverrides'];
+const PUBLIC = ['botEnabled', 'botLanguage', 'adminNumbers', 'alertOnReview', 'alertOnVerified', 'zoomLink', 'zoomMeetingAt', 'pricingOverrides', 'invoiceConfig'];
 
 /** Next number for "K" (customers), "Z" (payments) or "P" (participants); never reuses a number, even after deletes. */
 function nextNumber(prefix, existingMax) {

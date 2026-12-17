@@ -17,6 +17,7 @@ const msgs = require('./messages');
 const customers = require('./customers');
 const payments = require('./payments');
 const participants = require('./participants');
+const invoices = require('./invoices');
 const { getCoaching, getMenuEntry, getMenu, detectableCoachings } = require('./config');
 const { detectCoaching, detectMenu, detectPackage, classifyPaidCustomer, keywordMatches, isOnlyGreeting, isPureGreeting, isOnlyThanks, isYes, isNo, isConfirm, wantsChange } = require('./coaching-detect');
 const alerts = require('./alerts');
@@ -144,6 +145,24 @@ async function sendGroupLink(customer, payment, { again = false } = {}) {
   return true;
 }
 
+async function issueAndSendInvoice(customer, payment) {
+  try {
+    const coaching = getCoaching(payment.coachingId);
+    const res = await invoices.ensureInvoiceForFulfilledPayment({ payment, customer, coaching });
+    if (!res.invoice) return null;
+    if (res.created || res.invoice.deliveryStatus !== 'sent') {
+      await invoices.deliverInvoiceByWhatsApp(res.invoice.id, bot, {
+        pdfBuffer: res.pdfBuffer || null,
+        swallowErrors: true,
+      });
+    }
+    return res.invoice;
+  } catch (err) {
+    log.warn(`Automatic invoice generation failed for ${payment?.id}: ${err.message}`);
+    return null;
+  }
+}
+
 // ---------- flow ----------
 
 /** The AI (not a keyword) recognised a coaching: ask the customer to confirm before sending the price. */
@@ -221,6 +240,7 @@ async function handleReceipt(customer, msg, media, chatEntry) {
     customer.coachingId = coaching.id;
     customers.save(customer);
     await sendGroupLink(customer, payment);
+    await issueAndSendInvoice(customer, payment);
     alerts.notify('verified', payments.get(payment.id), customer);
   } else if (payment.status === payments.STATUS.PARTIAL) {
     customer.stage = STAGES.AWAITING_SCREENSHOT;
@@ -458,6 +478,7 @@ async function approvePayment(id, opts = {}) {
       return { ok: true, partial: true, remaining: balance.remainingAmount };
     }
     const sent = await sendGroupLink(customer, payment);
+    await issueAndSendInvoice(customer, payment);
     return sent ? { ok: true } : { ok: true, warning: 'Für dieses Coaching ist noch kein Gruppenlink eingetragen – der Kunde wurde informiert, dass der Link folgt.' };
   } catch (err) {
     return { ok: true, warning: `Bestätigt, aber Nachricht nicht gesendet: ${err.message}. Bitte später „Link erneut senden“.` };
@@ -490,6 +511,26 @@ async function resendLink(id) {
   return sent ? { ok: true } : { ok: true, warning: 'Für dieses Coaching ist noch kein Gruppenlink eingetragen.' };
 }
 
+async function resendInvoice(invoiceId) {
+  requireConnected();
+  const res = await invoices.deliverInvoiceByWhatsApp(invoiceId, bot, { swallowErrors: false });
+  return res.invoice;
+}
+
+async function generatePaymentInvoice(paymentId, { sendWhatsApp = false } = {}) {
+  const p = payments.get(paymentId);
+  if (!p) throw new Error('Zahlung nicht gefunden');
+  const { invoice, created, pdfBuffer } = await invoices.ensureInvoiceForFulfilledPayment({ payment: p });
+  if (!invoice) throw new Error('Rechnung wird erst erstellt, wenn das Paket vollständig bezahlt ist.');
+  let finalInv = invoice;
+  if (sendWhatsApp) {
+    requireConnected();
+    const delivery = await invoices.deliverInvoiceByWhatsApp(invoice.id, bot, { pdfBuffer: pdfBuffer || null, swallowErrors: false });
+    finalInv = delivery.invoice;
+  }
+  return { created, invoice: finalInv };
+}
+
 function attach(b) {
   bot = b;
   alerts.setBot(b);
@@ -497,4 +538,4 @@ function attach(b) {
   bot.onMessage(enqueue);
 }
 
-module.exports = { attach, handleMessage: enqueue, approvePayment, rejectPayment, resendLink, _unwrap: unwrap, _getMedia: getMedia };
+module.exports = { attach, handleMessage: enqueue, approvePayment, rejectPayment, resendLink, resendInvoice, generatePaymentInvoice, _unwrap: unwrap, _getMedia: getMedia };

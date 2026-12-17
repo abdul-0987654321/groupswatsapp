@@ -94,6 +94,7 @@ function renderOverview(d) {
     ['Umsatz bezahlt (gesamt)', euro(k.revenue), `diesen Monat: ${euro(k.revenueMonth)}`],
     ['Offen / Teilzahlung', euro(k.openAmount), `${k.openPartialParticipants} ${k.openPartialParticipants === 1 ? 'Teilnehmer' : 'Teilnehmer'} mit offenem Betrag`],
     ['Offene Prüfungen', `<a href="/pruefungen">${k.openReviews}</a>`, k.openReviews ? 'warten auf dich' : 'alles erledigt ✓'],
+    ['PDF-Rechnungen', `<a href="/rechnungen">${k.invoiceCount || 0}</a>`, 'automatisch erstellt'],
   ].map(([l, v, h]) => `<div class="card kpi"><div class="label">${l}</div><div class="value">${v}</div><div class="hint">${h}</div></div>`).join('');
 
   const tiles = d.universities.map((u) => `
@@ -168,7 +169,10 @@ async function renderUniversity(uniId) {
       <div class="row">
         ${u.triggers?.map((t) => `<span class="pill" style="background:var(--accent-soft);color:var(--accent-dark)">Codewort: ${esc(t)}</span>`).join('') || ''}
       </div>
-      <a class="btn" href="/api/universities/${encodeURIComponent(u.id)}/export.csv">⬇ Teilnehmer &amp; Salden (CSV)</a>
+      <div class="row">
+        <a class="btn" href="/rechnungen?uni=${encodeURIComponent(u.id)}">🧾 Rechnungen (${(d.invoices || []).length})</a>
+        <a class="btn" href="/api/universities/${encodeURIComponent(u.id)}/export.csv">⬇ Teilnehmer &amp; Salden (CSV)</a>
+      </div>
     </div>
     <div class="grid">${kpiCards}</div>
     <div class="section-title"><h2>Pakete &amp; Kurse</h2><span class="muted">Preise aus der zentralen Konfiguration</span></div>
@@ -188,9 +192,16 @@ async function renderUniversity(uniId) {
         <span class="muted" id="ptCount"></span>
       </div>
       <div class="table-wrap"><table class="cards">
-        <thead><tr><th>ID</th><th>Name</th><th>Telefon</th><th>Paket</th><th>Paketpreis</th><th>Probetermin-Anr.</th><th>Bezahlt</th><th>Offen</th><th>Status</th></tr></thead>
+        <thead><tr><th>ID</th><th>Name</th><th>Telefon</th><th>Paket</th><th>Paketpreis</th><th>Probetermin-Anr.</th><th>Bezahlt</th><th>Offen</th><th>Status</th><th>Rechnung</th></tr></thead>
         <tbody id="ptBody"></tbody>
       </table></div>
+    </div>
+    <div class="card">
+      <div class="row" style="justify-content:space-between;margin-bottom:10px">
+        <h2 style="margin:0">Rechnungen (${(d.invoices || []).length})</h2>
+        <a class="btn" href="/rechnungen?uni=${encodeURIComponent(u.id)}">Alle Rechnungen verwalten →</a>
+      </div>
+      <div id="uniInvoicesBox"></div>
     </div>
     <div class="card">
       <h2>Einzelne Zahlungsbelege (${d.rows.length})</h2>
@@ -221,7 +232,8 @@ async function renderUniversity(uniId) {
         ${cell('paid', 'Bezahlt', `${euro(pt.totalPaid)}${pt.transferCount > 1 ? ` <span class="muted">(${pt.transferCount}×)</span>` : ''}`)}
         ${cell('open', 'Offen', pt.remainingAmount > 0 ? `<b>${euro(pt.remainingAmount)}</b>` : euro(0))}
         ${cell('status', 'Status', participantStatusPill(pt.paymentStatus))}
-      </tr>`).join('') : '<tr class="empty-row"><td colspan="9"><div class="empty-state"><div class="big">📭</div>Keine Teilnehmer.</div></td></tr>';
+        ${cell('invoice', 'Rechnung', pt.invoice ? `<a class="btn" style="padding:4px 10px;font-size:12px" href="/api/invoices/${encodeURIComponent(pt.invoice.id)}/pdf" target="_blank" onclick="event.stopPropagation()">📄 ${esc(pt.invoice.invoiceNumber)}</a>` : '<span class="muted">–</span>')}
+      </tr>`).join('') : '<tr class="empty-row"><td colspan="10"><div class="empty-state"><div class="big">📭</div>Keine Teilnehmer.</div></td></tr>';
   };
 
   document.getElementById('ptFilter').addEventListener('click', (e) => {
@@ -240,6 +252,37 @@ async function renderUniversity(uniId) {
     if (tr) openPayment(tr.dataset.pay, () => { load(); window.refreshSummary?.(); });
   });
   drawParticipants();
+
+  const invBox = document.getElementById('uniInvoicesBox');
+  const uniInvoices = d.invoices || [];
+  invBox.innerHTML = uniInvoices.length ? `
+    <div class="table-wrap"><table>
+      <thead><tr><th>Rechnungsnr.</th><th>Datum</th><th>Teilnehmer</th><th>Paket</th><th>Betrag</th><th>WhatsApp</th><th>Aktionen</th></tr></thead>
+      <tbody>${uniInvoices.map((inv) => `
+        <tr>
+          <td><b>${esc(inv.invoiceNumber)}</b></td>
+          <td>${dateTime(inv.issuedAt)}</td>
+          <td>${esc(inv.customerName)} <span class="muted" style="font-size:12px">${esc(inv.phone)}</span></td>
+          <td>${esc(inv.packageName)}</td>
+          <td>${euro(inv.totalPaid, inv.currency)}</td>
+          <td>${inv.deliveryStatus === 'sent' ? '<span class="pill green">gesendet</span>' : inv.deliveryStatus === 'failed' ? '<span class="pill red">fehlgeschlagen</span>' : '<span class="pill yellow">ausstehend</span>'}</td>
+          <td><div class="row" style="gap:6px;flex-wrap:nowrap">
+            <a class="btn" style="padding:4px 10px;font-size:13px" href="/api/invoices/${encodeURIComponent(inv.id)}/pdf" target="_blank">📄 PDF</a>
+            <button type="button" class="uni-resend-inv" data-id="${esc(inv.id)}" style="padding:4px 10px;font-size:13px">Erneut senden</button>
+          </div></td>
+        </tr>`).join('')}</tbody>
+    </table></div>` : '<p class="muted" style="margin:0">Noch keine Rechnungen für diese Universität erstellt.</p>';
+  invBox.querySelectorAll('.uni-resend-inv').forEach((btn) => {
+    btn.onclick = async () => {
+      if (!(await ui.confirm(`PDF-Rechnung ${btn.dataset.id} per WhatsApp senden?`))) return;
+      btn.disabled = true;
+      try {
+        await api(`/api/invoices/${encodeURIComponent(btn.dataset.id)}/resend`, { method: 'POST', body: '{}' });
+        ui.toast(`Rechnung ${btn.dataset.id} gesendet.`, 'ok');
+        load();
+      } catch (err) { ui.toast(err.message, 'err', 7000); btn.disabled = false; }
+    };
+  });
 
   renderPaymentTable(document.getElementById('uniPaymentsTable'), d.rows, {
     showCoaching: true,

@@ -79,6 +79,33 @@ const TABLES = {
     key: 'id',
     view: (m) => ({ id: m.id, at: m.at, jid: m.jid, direction: m.direction, text: m.text }),
   },
+  invoices: {
+    key: 'id',
+    view: (inv) => ({
+      id: inv.id,
+      invoiceNumber: inv.invoiceNumber,
+      universityId: inv.universityId,
+      universityName: inv.universityName || '',
+      participantKey: inv.participantKey || '',
+      participantId: inv.participantId || '',
+      customerId: inv.customerId || '',
+      jid: inv.jid,
+      phone: inv.phone || '',
+      customerName: inv.customerName || '',
+      coachingId: inv.coachingId,
+      packageName: inv.packageName || '',
+      codeword: inv.codeword || '',
+      packagePrice: inv.packagePrice,
+      trialCredited: inv.trialCredited || 0,
+      directPaid: inv.directPaid || 0,
+      totalPaid: inv.totalPaid,
+      currency: inv.currency || 'EUR',
+      status: inv.status || 'PAID',
+      deliveryStatus: inv.deliveryStatus || 'pending',
+      issuedAt: inv.issuedAt,
+      fileId: inv.fileId || '',
+    }),
+  },
 };
 
 let backend = null;

@@ -153,6 +153,43 @@
     <div id="pricingEditor" style="margin-top:16px"></div>
     <p class="muted" style="margin-bottom:0;font-size:13px">Preise, Universitäten, Codewörter und Kurse können oben direkt im Dashboard verwaltet oder zentral in <b>config/catalog.json</b> gepflegt werden; die Bankdaten stehen in <b>config/payment.json</b>.</p>
   </div>
+
+  <div class="card" id="invoiceCard">
+    <h2>🧾 Rechnungen &amp; Absenderdaten (PDF)</h2>
+    <p class="muted" style="margin-top:0">Sobald ein Teilnehmer vollständig bezahlt hat, erstellt der Bot automatisch eine deutsche PDF-Rechnung und sendet sie per WhatsApp. Hier legst du deine Absenderdaten und ein optionales Logo fest.</p>
+    <form id="invoiceCfgForm" autocomplete="off">
+      <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(240px,1fr));margin-bottom:8px">
+        <div>
+          <label class="field" for="invCompany">Firmenname / Absender</label>
+          <input type="text" id="invCompany" placeholder="z. B. Coaching Nachhilfe" required>
+        </div>
+        <div>
+          <label class="field" for="invEmail">E-Mail / Kontakt (optional)</label>
+          <input type="text" id="invEmail" placeholder="z. B. kontakt@example.de">
+        </div>
+        <div>
+          <label class="field" for="invPrefix">Rechnungsnummer-Präfix</label>
+          <input type="text" id="invPrefix" placeholder="INV" maxlength="12" required>
+        </div>
+      </div>
+      <label class="field" for="invAddress">Adresse / Anschrift (optional, mehrzeilig)</label>
+      <textarea id="invAddress" rows="2" placeholder="Musterstraße 12&#10;10115 Berlin" style="max-width:520px"></textarea>
+      <label class="field" for="invTaxNote">Steuerhinweis / Fußzeile 1</label>
+      <input type="text" id="invTaxNote" placeholder="z. B. Gemäß § 19 UStG wird keine Umsatzsteuer berechnet." style="max-width:680px">
+      <label class="field" for="invFooter">Dankestext / Fußzeile 2</label>
+      <input type="text" id="invFooter" placeholder="Vielen Dank für deine Buchung und viel Erfolg!" style="max-width:680px">
+      <label class="field" for="invLogoFile">Logo (optional, PNG oder JPG)</label>
+      <div class="row" style="margin-bottom:10px">
+        <input type="file" id="invLogoFile" accept="image/png,image/jpeg" style="max-width:320px">
+        <img id="invLogoPreview" alt="Logo" hidden style="height:44px;border-radius:6px;border:1px solid var(--border);padding:2px;background:#fff">
+        <button type="button" id="invLogoClear" hidden>Logo entfernen</button>
+      </div>
+      <div class="row" style="margin-top:12px">
+        <button type="submit" class="primary">Rechnungseinstellungen speichern</button>
+        <a class="btn" href="/rechnungen">Alle Rechnungen ansehen →</a>
+      </div>
+    </form>
+  </div>
 </main>
 <script src="/app.js"></script>
 <script src="/nav.js"></script>
@@ -241,7 +278,75 @@ async function load() {
     </dl>`;
   await loadCatalog();
   await loadPricing();
+  loadInvoiceConfig(s.invoiceConfig || {});
 }
+
+let invoiceLogoDataUrl = '';
+function loadInvoiceConfig(cfg) {
+  document.getElementById('invCompany').value = cfg.companyName || '';
+  document.getElementById('invEmail').value = cfg.email || '';
+  document.getElementById('invPrefix').value = cfg.invoicePrefix || 'INV';
+  document.getElementById('invAddress').value = cfg.address || '';
+  document.getElementById('invTaxNote').value = cfg.taxNote || '';
+  document.getElementById('invFooter').value = cfg.footerText || '';
+  invoiceLogoDataUrl = cfg.logoDataUrl || '';
+  renderLogoPreview();
+}
+function renderLogoPreview() {
+  const img = document.getElementById('invLogoPreview');
+  const clearBtn = document.getElementById('invLogoClear');
+  if (invoiceLogoDataUrl) {
+    img.src = invoiceLogoDataUrl;
+    img.hidden = false;
+    clearBtn.hidden = false;
+  } else {
+    img.hidden = true;
+    img.removeAttribute('src');
+    clearBtn.hidden = true;
+  }
+}
+document.getElementById('invLogoFile').addEventListener('change', (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      const maxDim = 220;
+      const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(img.width * scale));
+      canvas.height = Math.max(1, Math.round(img.height * scale));
+      canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+      invoiceLogoDataUrl = canvas.toDataURL('image/png');
+      renderLogoPreview();
+    };
+    img.src = reader.result;
+  };
+  reader.readAsDataURL(file);
+});
+document.getElementById('invLogoClear').onclick = () => {
+  invoiceLogoDataUrl = '';
+  document.getElementById('invLogoFile').value = '';
+  renderLogoPreview();
+};
+document.getElementById('invoiceCfgForm').onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    const r = await save({
+      invoiceConfig: {
+        companyName: document.getElementById('invCompany').value.trim(),
+        email: document.getElementById('invEmail').value.trim(),
+        invoicePrefix: document.getElementById('invPrefix').value.trim(),
+        address: document.getElementById('invAddress').value.trim(),
+        taxNote: document.getElementById('invTaxNote').value.trim(),
+        footerText: document.getElementById('invFooter').value.trim(),
+        logoDataUrl: invoiceLogoDataUrl,
+      },
+    }, 'Rechnungseinstellungen gespeichert.');
+    if (r?.settings?.invoiceConfig) loadInvoiceConfig(r.settings.invoiceConfig);
+  } catch {}
+};
 
 let catalogState = null;
 

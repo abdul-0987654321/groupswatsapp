@@ -46,6 +46,7 @@ async function createHarness({ classify = () => 'UNKNOWN', receipts = {} } = {})
   });
 
   const sent = [];
+  const sentDocuments = [];
   const readChats = []; // chats the bot marked as read — it should only do so when it answers
   let connected = true;
   const fakeBot = {
@@ -57,6 +58,10 @@ async function createHarness({ classify = () => 'UNKNOWN', receipts = {} } = {})
     async sendText(jid, text) {
       if (!connected) throw new Error('WhatsApp ist nicht verbunden');
       sent.push({ jid, text });
+    },
+    async sendDocument(jid, buffer, opts = {}) {
+      if (!connected) throw new Error('WhatsApp ist nicht verbunden');
+      sentDocuments.push({ jid, buffer: Buffer.from(buffer), ...opts });
     },
     async downloadImage(msg) {
       if (msg._downloadFails) throw new Error('media expired');
@@ -87,7 +92,7 @@ async function createHarness({ classify = () => 'UNKNOWN', receipts = {} } = {})
     zoom,
     receipts,
     readChats,
-    db, backend, conversation, customers, payments, sent, aiCalls, say, textMsg, imageMsg, pdfMsg, phoneJid,
+    db, backend, conversation, customers, payments, sent, sentDocuments, fakeBot, aiCalls, say, textMsg, imageMsg, pdfMsg, phoneJid,
     setConnected: (v) => { connected = v; },
   };
 }

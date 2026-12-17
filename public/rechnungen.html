@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rechnungen – Coaching-Dashboard</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="icon" href="data:,">
+<script src="/i18n.js"></script>
+</head>
+<body>
+<div id="nav"></div>
+<main>
+  <div class="uni-header">
+    <div>
+      <h1>Rechnungen</h1>
+      <p class="lead" style="margin-bottom:0">Automatisch erstellte PDF-Rechnungen &amp; Zahlungsbestätigungen – strikt nach Universität getrennt.</p>
+    </div>
+    <a class="btn" href="/einstellungen#invoiceCard">⚙ Absender &amp; Logo anpassen</a>
+  </div>
+  <div id="err"></div>
+
+  <div class="uni-bar" id="uniBar" hidden style="margin-top:16px">
+    <div class="uni-tabs" id="uniTabs"></div>
+  </div>
+
+  <div class="card">
+    <div class="toolbar" style="justify-content:space-between">
+      <div class="row" style="flex:1">
+        <input type="search" id="invSearch" placeholder="Suche nach Rechnungsnr., Name, Telefon, Paket…" aria-label="Rechnung suchen">
+        <span class="muted" id="invCount"></span>
+      </div>
+      <div class="filter-pills" id="deliveryFilter">
+        <button type="button" data-f="ALL" class="active">Alle</button>
+        <button type="button" data-f="sent">Gesendet</button>
+        <button type="button" data-f="unsent">Ausstehend / Fehler</button>
+      </div>
+    </div>
+    <div class="table-wrap"><table class="cards">
+      <thead><tr><th>Rechnungsnr.</th><th>Datum</th><th>Universität</th><th>Teilnehmer</th><th>Paket</th><th>Betrag</th><th>WhatsApp-Versand</th><th>Aktionen</th></tr></thead>
+      <tbody id="invBody"></tbody>
+    </table></div>
+  </div>
+</main>
+<script src="/app.js"></script>
+<script src="/nav.js"></script>
+<script>
+const params = new URLSearchParams(location.search);
+let activeUniId = params.get('uni') || '';
+let deliveryFilter = 'ALL';
+let searchTerm = '';
+let invData = null;
+
+function deliveryPill(inv) {
+  if (inv.deliveryStatus === 'sent') return '<span class="pill green"><span class="dot green"></span>gesendet</span>';
+  if (inv.deliveryStatus === 'failed') return `<span class="pill red" title="${esc(inv.deliveryError || '')}"><span class="dot red"></span>fehlgeschlagen</span>`;
+  return '<span class="pill yellow"><span class="dot yellow"></span>ausstehend</span>';
+}
+
+function renderTabs(data) {
+  const bar = document.getElementById('uniBar');
+  const box = document.getElementById('uniTabs');
+  bar.hidden = false;
+  const allBtn = `<button type="button" class="uni-tab ${!activeUniId ? 'active' : ''}" data-uni="">Alle Universitäten <span class="code-tag">${data.totalInvoices}</span></button>`;
+  const uniBtns = (data.universities || []).map((u) => {
+    const code = u.triggers?.[0] ? ` · ${esc(u.triggers[0])}` : '';
+    return `<button type="button" class="uni-tab ${activeUniId === u.id ? 'active' : ''}" data-uni="${esc(u.id)}">${esc(u.shortName || u.name)}${code} <span class="code-tag">${u.invoiceCount}</span></button>`;
+  }).join('');
+  box.innerHTML = allBtn + uniBtns;
+}
+
+function drawTable() {
+  if (!invData) return;
+  const q = searchTerm.trim().toLowerCase();
+  const digits = q.replace(/\D/g, '');
+  const list = (invData.rows || []).filter((inv) => {
+    if (deliveryFilter === 'sent' && inv.deliveryStatus !== 'sent') return false;
+    if (deliveryFilter === 'unsent' && inv.deliveryStatus === 'sent') return false;
+    if (!q) return true;
+    return [inv.invoiceNumber, inv.customerName, inv.universityName, inv.packageName, inv.participantId, inv.customerId]
+      .some((v) => String(v || '').toLowerCase().includes(q)) ||
+      (digits.length >= 3 && String(inv.phone || '').replace(/\D/g, '').includes(digits));
+  });
+  document.getElementById('invCount').textContent = `${list.length} von ${invData.rows.length}`;
+  const cell = (col, label, val) => `<td data-col="${col}"><span class="cell-label">${label}</span><span class="cell-val">${val}</span></td>`;
+  document.getElementById('invBody').innerHTML = list.length ? list.map((inv) => `
+    <tr>
+      ${cell('id', 'Rechnungsnr.', `<b>${esc(inv.invoiceNumber)}</b>`)}
+      ${cell('date', 'Datum', dateTime(inv.issuedAt))}
+      ${cell('uni', 'Universität', `${esc(inv.universityName)}${inv.codeword ? ` <span class="pill" style="background:var(--accent-soft);color:var(--accent-dark)">${esc(inv.codeword)}</span>` : ''}`)}
+      ${cell('name', 'Teilnehmer', `${esc(inv.customerName)}<div class="muted" style="font-size:12px">${esc(inv.phone)}</div>`)}
+      ${cell('coaching', 'Paket', esc(inv.packageName))}
+      ${cell('amount', 'Betrag', `<b>${euro(inv.totalPaid, inv.currency)}</b>${inv.trialCredited > 0 ? `<div class="muted" style="font-size:12px">inkl. ${euro(inv.trialCredited, inv.currency)} Probe</div>` : ''}`)}
+      ${cell('status', 'Versand', deliveryPill(inv))}
+      ${cell('actions', 'Aktionen', `<div class="row" style="gap:6px;flex-wrap:nowrap">
+        <a class="btn" href="/api/invoices/${encodeURIComponent(inv.id)}/pdf" target="_blank">📄 PDF</a>
+        <a class="btn" href="/api/invoices/${encodeURIComponent(inv.id)}/pdf?download=1">⬇</a>
+        <button type="button" class="resend-inv-btn" data-id="${esc(inv.id)}">${inv.deliveryStatus === 'sent' ? 'Erneut senden' : 'Per WhatsApp senden'}</button>
+      </div>`)}
+    </tr>`).join('') : '<tr class="empty-row"><td colspan="8"><div class="empty-state"><div class="big">🧾</div>Noch keine Rechnungen erstellt.</div></td></tr>';
+}
+
+document.getElementById('uniTabs').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-uni]');
+  if (!b) return;
+  activeUniId = b.dataset.uni || '';
+  const url = activeUniId ? `/rechnungen?uni=${encodeURIComponent(activeUniId)}` : '/rechnungen';
+  history.replaceState({}, '', url);
+  load();
+});
+
+document.getElementById('deliveryFilter').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-f]');
+  if (!b) return;
+  deliveryFilter = b.dataset.f;
+  document.querySelectorAll('#deliveryFilter button').forEach((x) => x.classList.toggle('active', x.dataset.f === deliveryFilter));
+  drawTable();
+});
+
+document.getElementById('invSearch').addEventListener('input', (e) => {
+  searchTerm = e.target.value;
+  drawTable();
+});
+
+document.getElementById('invBody').addEventListener('click', async (e) => {
+  const btn = e.target.closest('.resend-inv-btn');
+  if (!btn) return;
+  const id = btn.dataset.id;
+  if (!(await ui.confirm(`PDF-Rechnung ${id} per WhatsApp an den Teilnehmer senden?`))) return;
+  btn.disabled = true;
+  try {
+    await api(`/api/invoices/${encodeURIComponent(id)}/resend`, { method: 'POST', body: '{}' });
+    ui.toast(`Rechnung ${id} per WhatsApp gesendet.`, 'ok');
+    await load();
+  } catch (err) {
+    ui.toast(err.message, 'err', 7000);
+    btn.disabled = false;
+  }
+});
+
+async function load() {
+  try {
+    document.getElementById('err').innerHTML = '';
+    const q = activeUniId ? `?universityId=${encodeURIComponent(activeUniId)}` : '';
+    invData = await api('/api/invoices' + q);
+    renderTabs(invData);
+    drawTable();
+  } catch (e) {
+    document.getElementById('err').innerHTML = `<div class="banner err">${esc(e.message)}</div>`;
+  }
+}
+load();
+setInterval(load, 30000);
+</script>
+</body>
+</html>

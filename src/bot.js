@@ -86,6 +86,18 @@ async function sendText(jid, text) {
   await sock.sendMessage(jid, { text });
 }
 
+/** Sends a PDF/document attachment over WhatsApp without blocking caller logic if media metadata fails. */
+async function sendDocument(jid, buffer, { fileName = 'Rechnung.pdf', mimetype = 'application/pdf', caption = '' } = {}) {
+  const sock = runtime.sock;
+  if (!sock || !isConnected()) throw new Error('WhatsApp ist nicht verbunden');
+  await sock.sendMessage(jid, {
+    document: buffer,
+    mimetype,
+    fileName,
+    ...(caption ? { caption } : {}),
+  });
+}
+
 /** Marks a chat read the way a person would: a short pause, then the receipt. */
 async function markReadAfterDelay(msg) {
   await sleep(readDelay());
@@ -298,4 +310,4 @@ async function logoutAndRelink() {
   return start();
 }
 
-module.exports = { start, stop, logoutAndRelink, requestPairingCode, getStatus, isConnected, onMessage, sendText, downloadImage, markRead: markReadAfterDelay };
+module.exports = { start, stop, logoutAndRelink, requestPairingCode, getStatus, isConnected, onMessage, sendText, sendDocument, downloadImage, markRead: markReadAfterDelay };
