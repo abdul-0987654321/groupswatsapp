@@ -56,6 +56,7 @@ function getOrCreate(msg) {
     db.remove('customers', oldJid);
     c = { ...c, jid: pnJid, phone: phoneFromJid(pnJid) };
     for (const p of db.all('payments')) if (p.jid === oldJid) db.put('payments', { ...p, jid: pnJid, phone: c.phone });
+    for (const inv of db.all('invoices')) if (inv.jid === oldJid) db.put('invoices', { ...inv, jid: pnJid, phone: c.phone });
     require('./participants').rekeyJid(oldJid, pnJid, c.phone);
   }
   if (!c) {
@@ -149,6 +150,7 @@ function deleteCustomer(jid) {
   let pays = 0;
   for (const m of db.all('chat')) if (ids.has(m.jid)) { db.remove('chat', m.id); chat++; }
   for (const p of db.all('payments')) if (ids.has(p.jid)) { db.remove('payments', p.id); pays++; }
+  for (const inv of db.all('invoices')) if (ids.has(inv.jid)) db.remove('invoices', inv.id);
   const participantsRemoved = require('./participants').removeByJid(jid);
   if (c) db.remove('customers', c.jid);
   return { customer: Boolean(c), chat, payments: pays, participants: participantsRemoved };

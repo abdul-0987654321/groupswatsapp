@@ -221,4 +221,8 @@ test('Stop Invoicing pauses auto PDF invoices while bot, verification, and group
   await h.say(h.imageMsg(jid2, await img(11)));
   assert.strictEqual(invoices.all().length, 1);
   assert.strictEqual(h.sentDocuments.length, 1);
+
+  // Deleting test customer removes their test chat, payments, participant record, and test invoice cleanly
+  h.customers.deleteCustomer(jid2);
+  assert.strictEqual(invoices.all().length, 0, 'deleteCustomer removes test invoices too');
 });
