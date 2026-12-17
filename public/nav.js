@@ -46,6 +46,7 @@
       <span class="title">${esc(pageTitle)}</span>
       <a class="chip" id="waChip" href="/whatsapp" title="WhatsApp-Verbindung"><span class="dot grey"></span><span>WhatsApp …</span></a>
       <button type="button" class="chip" id="botChip" hidden></button>
+      <button type="button" class="chip" id="invChip" hidden></button>
     </header>
     <div id="strips"></div>`;
   content.appendChild(main);
@@ -70,6 +71,24 @@
   }
   document.getElementById('botChip').addEventListener('click', () => setBot(!botEnabled));
 
+  let invoicingEnabled = true;
+  async function setInvoicing(enable) {
+    const ok = await ui.confirm(
+      enable
+        ? 'Automatische PDF-Rechnungen werden bei bezahlten Teilnehmern wieder erstellt und per WhatsApp verschickt.'
+        : 'Automatische PDF-Rechnungen werden gestoppt. Zahlungsprüfung, Gruppenlinks und WhatsApp-Bot laufen normal weiter.',
+      { title: enable ? 'Invoicing starten?' : 'Invoicing stoppen?', ok: enable ? 'Invoicing starten' : 'Invoicing stoppen', icon: enable ? '🧾' : '⏸️' }
+    );
+    if (!ok) return;
+    try {
+      await api('/api/settings', { method: 'POST', body: JSON.stringify({ invoicingEnabled: enable }) });
+      ui.toast(enable ? 'Invoicing gestartet.' : 'Invoicing gestoppt – restliches System läuft weiter.', enable ? 'ok' : 'warn');
+      refresh();
+    } catch (e) { ui.toast(e.message, 'err'); }
+  }
+  window.setInvoicing = setInvoicing;
+  document.getElementById('invChip').addEventListener('click', () => setInvoicing(!invoicingEnabled));
+
   async function refresh() {
     let s;
     try { s = await api('/api/summary'); } catch (_) { return; }
@@ -86,6 +105,13 @@
     bot.className = 'chip ' + (botEnabled ? 'green' : 'yellow');
     bot.innerHTML = botEnabled ? '<span class="dot green"></span><span>Bot an</span>' : '<span class="dot yellow"></span><span>Bot pausiert</span>';
     bot.title = botEnabled ? 'Klicken, um den Bot zu pausieren' : 'Klicken, um den Bot wieder einzuschalten';
+    // Invoicing chip (Start / Stop Invoicing)
+    invoicingEnabled = s.invoicingEnabled !== false;
+    const inv = document.getElementById('invChip');
+    inv.hidden = false;
+    inv.className = 'chip ' + (invoicingEnabled ? 'green' : 'yellow');
+    inv.innerHTML = invoicingEnabled ? '<span class="dot green"></span><span>Invoicing stoppen</span>' : '<span class="dot yellow"></span><span>Invoicing starten</span>';
+    inv.title = invoicingEnabled ? 'Automatische PDF-Rechnungen aktiv – klicken zum Stoppen' : 'Automatische PDF-Rechnungen gestoppt – klicken zum Starten';
     // Open reviews count in the menu
     const a = document.querySelector('.sidebar a[data-href="/pruefungen"]');
     a.querySelector('.count')?.remove();
@@ -107,6 +133,7 @@
       box.dataset.html = html;
       document.getElementById('resumeBtn')?.addEventListener('click', () => setBot(true));
     }
+    window.__lastSummary = s;
     window.dispatchEvent(new CustomEvent('summary', { detail: s }));
   }
   refresh();

@@ -156,7 +156,8 @@
 
   <div class="card" id="invoiceCard">
     <h2>🧾 Rechnungen &amp; Absenderdaten (PDF)</h2>
-    <p class="muted" style="margin-top:0">Sobald ein Teilnehmer vollständig bezahlt hat, erstellt der Bot automatisch eine deutsche PDF-Rechnung und sendet sie per WhatsApp. Hier legst du deine Absenderdaten und ein optionales Logo fest.</p>
+    <p class="muted" style="margin-top:0">Sobald ein Teilnehmer vollständig bezahlt hat, erstellt der Bot automatisch eine deutsche PDF-Rechnung und sendet sie per WhatsApp. Hier legst du fest, ob automatisches Invoicing aktiv ist, sowie deine Absenderdaten und ein optionales Logo.</p>
+    <label class="check" style="margin-bottom:14px"><input type="checkbox" id="invoicingEnabled"><span><b>Automatisches Invoicing aktiv</b><br><span class="muted">Wenn deaktiviert (Stop Invoicing), laufen Zahlungsprüfung, Gruppenlinks und WhatsApp-Bot normal weiter – nur automatische PDF-Rechnungen pausieren.</span></span></label>
     <form id="invoiceCfgForm" autocomplete="off">
       <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(240px,1fr));margin-bottom:8px">
         <div>
@@ -279,6 +280,10 @@ async function load() {
   await loadCatalog();
   await loadPricing();
   loadInvoiceConfig(s.invoiceConfig || {});
+  const invChk = document.getElementById('invoicingEnabled');
+  invChk.checked = s.invoicingEnabled !== false;
+  invChk.onchange = () => save({ invoicingEnabled: invChk.checked }, invChk.checked ? 'Invoicing gestartet.' : 'Invoicing gestoppt – restliches System läuft weiter.').catch(() => (invChk.checked = !invChk.checked));
+  window.addEventListener('summary', (e) => { if (e.detail && typeof e.detail.invoicingEnabled === 'boolean') invChk.checked = e.detail.invoicingEnabled; });
 }
 
 let invoiceLogoDataUrl = '';

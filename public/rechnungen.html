@@ -15,7 +15,14 @@
       <h1>Rechnungen</h1>
       <p class="lead" style="margin-bottom:0">Automatisch erstellte PDF-Rechnungen &amp; Zahlungsbestätigungen – strikt nach Universität getrennt.</p>
     </div>
-    <a class="btn" href="/einstellungen#invoiceCard">⚙ Absender &amp; Logo anpassen</a>
+    <div class="row">
+      <button type="button" id="toggleInvoicingBtn" class="primary" hidden>Invoicing stoppen</button>
+      <a class="btn" href="/einstellungen#invoiceCard">⚙ Absender &amp; Logo anpassen</a>
+    </div>
+  </div>
+  <div id="invStatusBanner" hidden class="banner warn row" style="justify-content:space-between;margin-top:12px">
+    <span>⏸ <b>Invoicing gestoppt</b> – automatische PDF-Rechnungen sind aus; Zahlungsprüfung, Gruppenlinks und WhatsApp-Bot laufen ganz normal weiter.</span>
+    <button type="button" class="primary" id="startInvoicingBannerBtn">Invoicing starten</button>
   </div>
   <div id="err"></div>
 
@@ -136,6 +143,21 @@ document.getElementById('invBody').addEventListener('click', async (e) => {
     btn.disabled = false;
   }
 });
+
+let currentInvoicingEnabled = true;
+function renderInvoicingToggle(enabled) {
+  currentInvoicingEnabled = enabled !== false;
+  const btn = document.getElementById('toggleInvoicingBtn');
+  const banner = document.getElementById('invStatusBanner');
+  btn.hidden = false;
+  btn.className = currentInvoicingEnabled ? 'danger' : 'ok';
+  btn.textContent = currentInvoicingEnabled ? 'Invoicing stoppen' : 'Invoicing starten';
+  banner.hidden = currentInvoicingEnabled;
+}
+window.addEventListener('summary', (e) => renderInvoicingToggle(e.detail?.invoicingEnabled));
+if (window.__lastSummary) renderInvoicingToggle(window.__lastSummary.invoicingEnabled);
+document.getElementById('toggleInvoicingBtn').addEventListener('click', () => window.setInvoicing?.(!currentInvoicingEnabled));
+document.getElementById('startInvoicingBannerBtn').addEventListener('click', () => window.setInvoicing?.(true));
 
 async function load() {
   try {

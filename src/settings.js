@@ -4,7 +4,7 @@
 const db = require('./storage/db');
 
 const DEFAULTS = {
-  botEnabled: true, botLanguage: 'de', adminNumbers: [], alertOnReview: true, alertOnVerified: true,
+  botEnabled: true, invoicingEnabled: true, botLanguage: 'de', adminNumbers: [], alertOnReview: true, alertOnVerified: true,
   // Next Probestunde: the Zoom link and when it starts (local wall time, "2026-11-24T19:30").
   // Packages whose menu entry has a "reminder" text get the link an hour beforehand.
   zoomLink: '', zoomMeetingAt: '', zoomSent: { at: '', jids: [] },
@@ -41,6 +41,7 @@ const VALIDATE = {
     return [...new Set(list)];
   },
   botEnabled: (v) => Boolean(v), // false = bot paused: messages are saved, but no replies
+  invoicingEnabled: (v) => Boolean(v), // false = auto PDF invoicing paused while payments & group links keep working
   // last used customer/payment/participant/invoice numbers, so a number is never given out twice (even after deleting)
   counters: (v) => {
     const invByYear = {};
@@ -129,7 +130,7 @@ function set(key, value) {
 }
 
 // Settings the dashboard may read and change through /api/settings.
-const PUBLIC = ['botEnabled', 'botLanguage', 'adminNumbers', 'alertOnReview', 'alertOnVerified', 'zoomLink', 'zoomMeetingAt', 'pricingOverrides', 'invoiceConfig'];
+const PUBLIC = ['botEnabled', 'invoicingEnabled', 'botLanguage', 'adminNumbers', 'alertOnReview', 'alertOnVerified', 'zoomLink', 'zoomMeetingAt', 'pricingOverrides', 'invoiceConfig'];
 
 /** Next number for "K" (customers), "Z" (payments) or "P" (participants); never reuses a number, even after deletes. */
 function nextNumber(prefix, existingMax) {

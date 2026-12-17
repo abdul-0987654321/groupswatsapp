@@ -146,6 +146,7 @@ async function sendGroupLink(customer, payment, { again = false } = {}) {
 }
 
 async function issueAndSendInvoice(customer, payment) {
+  if (settings.get('invoicingEnabled') === false) return null;
   try {
     const coaching = getCoaching(payment.coachingId);
     const res = await invoices.ensureInvoiceForFulfilledPayment({ payment, customer, coaching });

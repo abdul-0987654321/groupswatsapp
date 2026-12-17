@@ -194,3 +194,31 @@ test('automatic PDF invoice generation on trial + partial -> paid, sequential nu
     await srv.close();
   }
 });
+
+test('Stop Invoicing pauses auto PDF invoices while bot, verification, and group links keep working', async () => {
+  let n = 0;
+  const h = await createHarness({
+    receipts: { next: () => receipt(50, { senderName: `Kunde ${++n}`, reference: `Chemie Erste Hälfte ${n}` }) },
+  });
+  h.settings.set('invoicingEnabled', false);
+  const invoices = require('../../src/invoices');
+
+  const jid1 = h.phoneJid(810);
+  await h.say(h.textMsg(jid1, '812'));
+  await h.say(h.textMsg(jid1, '3'));
+  const replies = await h.say(h.imageMsg(jid1, await img(10)));
+
+  assert.ok(replies.some((t) => t.includes('chat.whatsapp.com')), 'group link still sent when invoicing is stopped');
+  assert.strictEqual(h.payments.latestVerified(jid1).coachingId, 'CHEM_H1');
+  assert.strictEqual(invoices.all().length, 0, 'no automatic invoice generated while invoicingEnabled is false');
+  assert.strictEqual(h.sentDocuments.length, 0, 'no PDF sent via WhatsApp while invoicingEnabled is false');
+
+  // Start Invoicing again -> next paid booking generates & sends PDF normally
+  h.settings.set('invoicingEnabled', true);
+  const jid2 = h.phoneJid(811);
+  await h.say(h.textMsg(jid2, '812'));
+  await h.say(h.textMsg(jid2, '3'));
+  await h.say(h.imageMsg(jid2, await img(11)));
+  assert.strictEqual(invoices.all().length, 1);
+  assert.strictEqual(h.sentDocuments.length, 1);
+});

@@ -120,6 +120,7 @@ app.get('/api/summary', (req, res) => {
     ok: true,
     whatsapp: { status: wa.status, connected: wa.connected, me: wa.me },
     botEnabled: settings.get('botEnabled') !== false,
+    invoicingEnabled: settings.get('invoicingEnabled') !== false,
     mode: MODE,
     currency: CURRENCY,
     account: { recipient: BANK.recipient, account: BANK.account, bankName: BANK.bankName },
