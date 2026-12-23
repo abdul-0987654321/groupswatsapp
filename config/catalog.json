@@ -91,7 +91,7 @@
       "name": "Chemie Nachhilfe",
       "shortName": "Chemie",
       "triggers": ["812"],
-      "keywords": ["chemie", "nachhilfe"],
+      "keywords": [],
       "referencePrefix": "Chemie",
       "groupLink": "https://chat.whatsapp.com/KxaB4OK7eeT8CCEX30ibVd?s=cl&p=i&iam=2",
       "packageIdPrefix": "CHEM",

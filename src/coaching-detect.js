@@ -201,10 +201,11 @@ async function classifyPaidCustomer(text, ownedNames) {
 }
 
 /**
- * A package menu opened by its trigger code ("812") or one of its keywords ("chemie").
- * Checked before coaching detection, so a trigger never falls through to the AI.
+ * A package menu is ONLY opened by its explicit trigger codeword (e.g. "812", "Code 812").
+ * Ordinary messages containing words like "Chemie" or "Nachhilfe" MUST NEVER open prices/packages
+ * without a codeword.
  */
-// Harmless words around a numeric trigger code ("Code 812", "Codewort 812") still count as that code.
+// Harmless words around a trigger code ("Code 812", "Codewort 812") still count as that code.
 const CODE_WRAPPER_WORDS = new Set(['code', 'codewort', 'passwort', 'pin', 'nr', 'nummer', 'number', 'trigger', 'uni', 'kurs']);
 
 function detectMenu(text) {
@@ -212,13 +213,13 @@ function detectMenu(text) {
   if (!toks.length) return null;
   // Everything that isn't a greeting or code wrapper ("hallo 812", "Code 812" still count as just the code).
   const meaningful = toks.filter((t) => !GREETINGS.has(t) && !CODE_WRAPPER_WORDS.has(t));
+  const fullNorm = normalize(text);
   for (const menu of menus) {
     const codes = menu.triggers.map(normalize).filter(Boolean);
-    const words = menu.keywords.map(normalize).filter(Boolean);
-    // A numeric code only counts when it's the only meaningful token — so "ich habe 812 Euro überwiesen"
-    // is not read as a booking trigger.
-    const codeHit = codes.some((c) => (/^[0-9]+$/.test(c) ? meaningful.length === 1 && meaningful[0] === c : toks.includes(c)));
-    if (codeHit || toks.some((t) => words.includes(t))) return menu;
+    // Strict match: trigger code must be the ONLY meaningful token (or exact multi-word phrase),
+    // so sentences like "ich habe 812 Euro" or "Vorbereitung der Nachhilfe" never leak package prices.
+    const codeHit = codes.some((c) => (c.includes(' ') ? fullNorm === c : meaningful.length === 1 && meaningful[0] === c));
+    if (codeHit) return menu;
   }
   return null;
 }

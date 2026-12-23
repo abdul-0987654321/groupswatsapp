@@ -3,10 +3,7 @@
     "triggers": [
       "812"
     ],
-    "keywords": [
-      "chemie",
-      "nachhilfe"
-    ],
+    "keywords": [],
     "texts": {
       "de": {
         "intro": "Hey, welches Paket möchtest du wählen? Schreibe mir eine Zahl von 1-4",

@@ -155,3 +155,24 @@ test('greetings like hi/hello/hallo reply only with a codeword prompt and never 
   await h.say(h.textMsg(jid, '2')); // customer now in awaiting_screenshot
   assert.deepStrictEqual(await h.say(h.textMsg(jid, 'hi')), ['Hallo! Bitte gib dein Codewort ein.']);
 });
+
+test('messages mentioning "Nachhilfe" or "Chemie" without a codeword NEVER leak packages or prices', async () => {
+  const h = await harness();
+  const jid = h.phoneJid(11);
+  // Real message from production incident: "hi." followed by a question mentioning "Nachhilfe"
+  const greetOut = await h.say(h.textMsg(jid, 'hi.'));
+  assert.deepStrictEqual(greetOut, ['Hallo! Bitte gib dein Codewort ein.']);
+  assert.ok(!greetOut[0].includes('€'));
+
+  const readBefore = h.readChats.length;
+  for (const msg of [
+    'Habt ihr schon meine Mail für die Dokumente zur Vorbereitung der Nachhilfe?',
+    'Ich hätte eine Frage zur Chemie Nachhilfe',
+    'Chemie',
+    'Nachhilfe',
+  ]) {
+    const out = await h.say(h.textMsg(jid, msg));
+    assert.deepStrictEqual(out, [], `must NEVER send packages/prices for: ${msg}`);
+  }
+  assert.strictEqual(h.readChats.length, readBefore, 'non-codeword Nachhilfe/Chemie messages stay unread');
+});
