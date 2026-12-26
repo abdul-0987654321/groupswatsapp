@@ -229,6 +229,7 @@ async function handleReceipt(customer, msg, media, chatEntry) {
     return;
   }
   customer.stage = STAGES.IN_REVIEW;
+  customer.inReviewNotified = false;
   customers.save(customer);
 
   const receivedAt = new Date(Number(msg.messageTimestamp || Date.now() / 1000) * 1000).toISOString();
@@ -315,6 +316,10 @@ async function handleMessage(msg) {
     log.info(`No reply to ${customer.phone || customer.jid} (stage ${customer.stage}, no trigger) — left unread for the owner.`);
     return false;
   }
+  if (customer.stage === STAGES.IN_REVIEW && !media && customer.inReviewNotified) {
+    log.info(`No reply to ${customer.phone || customer.jid} (stage in_review, already notified) — left unread for the owner.`);
+    return false;
+  }
   await markRead(msg);
 
   if (trigger) return startMenu(customer, trigger);
@@ -351,6 +356,8 @@ async function handleMessage(msg) {
 
     case STAGES.IN_REVIEW:
       if (media) return handleReceipt(customer, msg, media, chatEntry);
+      customer.inReviewNotified = true;
+      customers.save(customer);
       return reply(customer, msgs.stillInReview());
 
     case STAGES.AWAITING_SCREENSHOT: {

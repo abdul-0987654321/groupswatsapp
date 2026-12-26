@@ -16,10 +16,10 @@ const { detectableCoachings } = require('../../src/config');
 assert.strictEqual(detectableCoachings.length, 0,
   'this file must run against the real menu-only config, not the fixtures');
 
-const receipt = (amount) => ({
+const receipt = (amount, extra = {}) => ({
   isPaymentReceipt: true, recipientName: 'Ilyas Lang', recipientIban: require('../../src/config').BANK.account,
   amount, currency: 'EUR', date: 'Heute', time: null, senderName: 'Max Muster',
-  reference: 'Chemie Packet 2', bankApp: 'Sparkasse',
+  reference: 'Chemie Packet 2', bankApp: 'Sparkasse', ...extra,
 });
 const img = async (seed) => {
   let x = seed * 2654435761;
@@ -115,13 +115,19 @@ test('a finished customer gets their link back by sending the code again', async
   assert.strictEqual(h.payments.forCustomer(jid).length, 1, 'and not create a second payment');
 });
 
-test('a customer waiting for a review still gets answered', async () => {
-  const h = await createHarness({ receipts: { next: () => receipt(7) } }); // wrong amount → review
+test('a customer waiting for a review gets answered once, then further questions stay unread for the owner', async () => {
+  const h = await createHarness({ receipts: { next: () => receipt(100, { suspicious: true }) } }); // flagged → in_review
   const jid = h.phoneJid(8);
   await h.say(h.textMsg(jid, '812'));
   await h.say(h.textMsg(jid, '2'));
   await h.say(h.imageMsg(jid, await img(5)));
-  assert.ok((await h.say(h.textMsg(jid, 'und jetzt?'))).length > 0, 'must not be left hanging mid-review');
+  const first = await h.say(h.textMsg(jid, 'und jetzt?'));
+  assert.ok(first.length > 0, 'first follow-up while in review gets an answer');
+
+  const readBefore = h.readChats.length;
+  assert.deepStrictEqual(await h.say(h.textMsg(jid, 'Empfiehlst du trotzdem die Vorlesungen anzuschauen?')), [], 'must not keep spamming stillInReview forever');
+  assert.deepStrictEqual(await h.say(h.textMsg(jid, 'Hi, alles gut')), []);
+  assert.strictEqual(h.readChats.length, readBefore, 'further questions while waiting stay unread for the owner');
 });
 
 test('a paused bot answers nobody and reads nothing, even with the code', async () => {
